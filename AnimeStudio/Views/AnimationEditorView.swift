@@ -412,7 +412,7 @@ private struct DrawingCanvas: View {
         GeometryReader { proxy in
             Canvas { context, size in
                 StrokeRenderer.draw(strokes, in: &context, size: size, translation: translation)
-                if draft.count > 1 {
+                if activeTool == .brush, draft.count > 1 {
                     let preview = DrawingStroke(points: draft, colorHex: 0x28253A, width: 0.006)
                     StrokeRenderer.draw([preview], in: &context, size: size, translation: NormalizedPoint(x: 0, y: 0))
                 }
