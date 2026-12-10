@@ -24,16 +24,26 @@ jobs:
         run: xcodebuild -version
 
       - name: Build unsigned iOS app
-        run: >-
-          xcodebuild
-          -project AnimeStudio.xcodeproj
-          -scheme KOMA
-          -configuration Release
-          -sdk iphoneos
-          -destination 'generic/platform=iOS'
-          -derivedDataPath "$RUNNER_TEMP/koma-build"
-          CODE_SIGNING_ALLOWED=NO
-          build
+        shell: bash
+        run: |
+          set +e
+          xcodebuild \
+            -project AnimeStudio.xcodeproj \
+            -scheme KOMA \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/koma-build" \
+            CODE_SIGNING_ALLOWED=NO \
+            build > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          result=$?
+          cat "$RUNNER_TEMP/xcodebuild.log"
+          if [ "$result" -ne 0 ]; then
+            while IFS= read -r diagnostic; do
+              echo "::error::$diagnostic"
+            done < <(grep -E 'error:|fatal error:|warning:' "$RUNNER_TEMP/xcodebuild.log" | tail -n 30)
+            exit "$result"
+          fi
 
       - name: Package unsigned IPA
         run: |
