@@ -1,0 +1,48 @@
+name: iOS build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - arena/9f4520d0-anime-studio
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build unsigned iOS app
+        run: >-
+          xcodebuild
+          -project AnimeStudio.xcodeproj
+          -scheme KOMA
+          -configuration Release
+          -sdk iphoneos
+          -destination 'generic/platform=iOS'
+          -derivedDataPath "$RUNNER_TEMP/koma-build"
+          CODE_SIGNING_ALLOWED=NO
+          build
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="$RUNNER_TEMP/koma-build/Build/Products/Release-iphoneos/KOMA.app"
+          test -d "$APP_PATH"
+          mkdir -p "$RUNNER_TEMP/koma-ipa/Payload"
+          ditto "$APP_PATH" "$RUNNER_TEMP/koma-ipa/Payload/KOMA.app"
+          (cd "$RUNNER_TEMP/koma-ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/KOMA-unsigned.ipa" Payload)
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KOMA-unsigned-ipa
+          path: KOMA-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
