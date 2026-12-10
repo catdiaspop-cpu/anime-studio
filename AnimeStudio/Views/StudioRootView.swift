@@ -1,15 +1,18 @@
 import SwiftUI
 
 struct StudioRootView: View {
+    @StateObject private var store = StudioProjectStore()
     @State private var activeProject: StudioProject?
 
     var body: some View {
         NavigationStack {
-            ProjectLibraryView { project in
+            ProjectLibraryView(store: store) { project in
                 activeProject = project
             }
             .navigationDestination(item: $activeProject) { project in
-                AnimationEditorView(project: project)
+                AnimationEditorView(project: project) { updated in
+                    store.update(updated)
+                }
             }
         }
         .tint(StudioTheme.accent)
@@ -17,8 +20,8 @@ struct StudioRootView: View {
 }
 
 struct ProjectLibraryView: View {
+    @ObservedObject var store: StudioProjectStore
     let openProject: (StudioProject) -> Void
-    @State private var projects = StudioProject.samples
     @State private var showingNewProject = false
 
     private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
@@ -35,13 +38,18 @@ struct ProjectLibraryView: View {
                             .font(.system(size: 22, weight: .bold, design: .rounded))
                             .foregroundStyle(StudioTheme.text)
                         Spacer()
-                        Text("\(projects.count) проекта")
+                        Text("\(store.projects.count) проекта")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(StudioTheme.secondary)
                     }
                     LazyVGrid(columns: columns, spacing: 14) {
-                        ForEach(projects) { project in
-                            ProjectCard(project: project) { openProject(project) }
+                        ForEach(store.projects) { project in
+                            ProjectCard(
+                                project: project,
+                                action: { openProject(project) },
+                                duplicate: { store.duplicate(project) },
+                                delete: { store.delete(project) }
+                            )
                         }
                         NewProjectCard { showingNewProject = true }
                     }
@@ -57,7 +65,7 @@ struct ProjectLibraryView: View {
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showingNewProject) {
             NewProjectSheet { project in
-                projects.insert(project, at: 0)
+                store.add(project)
                 showingNewProject = false
                 openProject(project)
             }
@@ -163,6 +171,8 @@ struct ProjectLibraryView: View {
 private struct ProjectCard: View {
     let project: StudioProject
     let action: () -> Void
+    let duplicate: () -> Void
+    let delete: () -> Void
 
     var body: some View {
         Button(action: action) {
@@ -198,11 +208,10 @@ private struct ProjectCard: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button("Дублировать проект", systemImage: "plus.square.on.square") {}
-            Button("Переименовать", systemImage: "pencil") {}
+            Button("Дублировать проект", systemImage: "plus.square.on.square", action: duplicate)
             Button("Экспортировать", systemImage: "square.and.arrow.up") {}
             Divider()
-            Button("Удалить проект", systemImage: "trash", role: .destructive) {}
+            Button("Удалить проект", systemImage: "trash", role: .destructive, action: delete)
         }
     }
 }

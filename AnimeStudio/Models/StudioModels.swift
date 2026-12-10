@@ -1,16 +1,19 @@
+import Combine
 import CoreGraphics
 import Foundation
 
-/// Lightweight presentation model used by the project browser and editor shell.
-struct StudioProject: Identifiable, Hashable {
-    let id: UUID
+struct StudioProject: Identifiable, Hashable, Codable {
+    var id: UUID
     var title: String
     var updatedLabel: String
-    var frameCount: Int
     var frameRate: Int
     var canvasWidth: Int
     var canvasHeight: Int
     var artwork: ArtworkKind
+    var frames: [AnimationFrame]
+    var motionTween: MotionTween?
+
+    var frameCount: Int { max(frames.count, 1) }
 
     init(
         id: UUID = UUID(),
@@ -20,16 +23,19 @@ struct StudioProject: Identifiable, Hashable {
         frameRate: Int = 12,
         canvasWidth: Int = 1920,
         canvasHeight: Int = 1080,
-        artwork: ArtworkKind = .moon
+        artwork: ArtworkKind = .moon,
+        frames: [AnimationFrame]? = nil,
+        motionTween: MotionTween? = nil
     ) {
         self.id = id
         self.title = title
         self.updatedLabel = updatedLabel
-        self.frameCount = frameCount
         self.frameRate = frameRate
         self.canvasWidth = canvasWidth
         self.canvasHeight = canvasHeight
         self.artwork = artwork
+        self.frames = frames ?? (0..<max(frameCount, 1)).map { _ in AnimationFrame() }
+        self.motionTween = motionTween
     }
 
     static let samples: [StudioProject] = [
@@ -39,7 +45,7 @@ struct StudioProject: Identifiable, Hashable {
     ]
 }
 
-enum ArtworkKind: String, CaseIterable, Hashable {
+enum ArtworkKind: String, CaseIterable, Hashable, Codable {
     case moon, garden, comet, blank
 }
 
@@ -79,56 +85,170 @@ enum CanvasPreset: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - Future document / renderer boundary
-// Kept separate from SwiftUI so the drawing engine can evolve independently.
-struct AnimationDocument: Identifiable {
-    let id: UUID
-    var name: String
-    var canvasSize: CGSize
-    var framesPerSecond: Int
-    var frames: [AnimationFrame]
+struct AnimationFrame: Identifiable, Hashable, Codable {
+    var id: UUID
+    var strokes: [DrawingStroke]
 
-    init(id: UUID = UUID(), name: String, canvasSize: CGSize, framesPerSecond: Int, frames: [AnimationFrame] = []) {
+    init(id: UUID = UUID(), strokes: [DrawingStroke] = []) {
         self.id = id
-        self.name = name
-        self.canvasSize = canvasSize
-        self.framesPerSecond = framesPerSecond
-        self.frames = frames
+        self.strokes = strokes
     }
 }
 
-struct AnimationFrame: Identifiable {
-    let id: UUID
-    var layers: [AnimationLayer]
+struct DrawingStroke: Identifiable, Hashable, Codable {
+    var id: UUID
+    var points: [NormalizedPoint]
+    var colorHex: UInt32
+    var width: Double
 
-    init(id: UUID = UUID(), layers: [AnimationLayer] = []) {
+    init(id: UUID = UUID(), points: [NormalizedPoint], colorHex: UInt32 = 0x28253A, width: Double = 0.006) {
         self.id = id
-        self.layers = layers
+        self.points = points
+        self.colorHex = colorHex
+        self.width = width
     }
 }
 
-struct AnimationLayer: Identifiable {
-    let id: UUID
-    var name: String
-    var isVisible: Bool
-    var opacity: Double
+struct NormalizedPoint: Hashable, Codable {
+    var x: Double
+    var y: Double
 
-    init(id: UUID = UUID(), name: String, isVisible: Bool = true, opacity: Double = 1) {
-        self.id = id
-        self.name = name
-        self.isVisible = isVisible
-        self.opacity = opacity
+    init(x: Double, y: Double) {
+        self.x = min(max(x, 0), 1)
+        self.y = min(max(y, 0), 1)
+    }
+
+    func translated(by delta: NormalizedPoint) -> NormalizedPoint {
+        NormalizedPoint(x: x + delta.x, y: y + delta.y)
     }
 }
 
-struct MotionKeyframe {
-    var frameIndex: Int
-    var position: CGPoint
-    var rotationRadians: CGFloat
-    var scale: CGFloat
+enum MotionEasing: String, CaseIterable, Identifiable, Codable {
+    case linear = "Ровно"
+    case easeInOut = "Плавно"
+    case easeIn = "Разгон"
+    case easeOut = "Торможение"
+
+    var id: String { rawValue }
+
+    func apply(to value: Double) -> Double {
+        let t = min(max(value, 0), 1)
+        switch self {
+        case .linear: t
+        case .easeInOut: t * t * (3 - 2 * t)
+        case .easeIn: t * t
+        case .easeOut: 1 - (1 - t) * (1 - t)
+        }
+    }
 }
 
-/// A seam for a future Core Graphics / Metal renderer. No rendering work is done yet.
+struct MotionTween: Hashable, Codable {
+    var startFrame: Int
+    var endFrame: Int
+    var path: MotionPath
+    var easing: MotionEasing
+
+    static func starter(from frame: Int = 0, to totalFrames: Int = 12, startAt: NormalizedPoint = NormalizedPoint(x: 0.5, y: 0.5)) -> MotionTween {
+        MotionTween(
+            startFrame: frame,
+            endFrame: max(frame + 1, min(frame + 8, totalFrames - 1)),
+            path: MotionPath(
+                start: startAt,
+                control1: NormalizedPoint(x: min(startAt.x + 0.12, 0.92), y: max(startAt.y - 0.28, 0.08)),
+                control2: NormalizedPoint(x: max(startAt.x + 0.48, 0.08), y: min(startAt.y + 0.24, 0.92)),
+                end: NormalizedPoint(x: min(startAt.x + 0.30, 0.92), y: max(startAt.y - 0.16, 0.08))
+            ),
+            easing: .easeInOut
+        )
+    }
+
+    func position(at framePosition: Double) -> NormalizedPoint {
+        let span = max(endFrame - startFrame, 1)
+        let raw = (framePosition - Double(startFrame)) / Double(span)
+        let t = easing.apply(to: raw)
+        let u = 1 - t
+        let x = u * u * u * path.start.x
+            + 3 * u * u * t * path.control1.x
+            + 3 * u * t * t * path.control2.x
+            + t * t * t * path.end.x
+        let y = u * u * u * path.start.y
+            + 3 * u * u * t * path.control1.y
+            + 3 * u * t * t * path.control2.y
+            + t * t * t * path.end.y
+        return NormalizedPoint(x: x, y: y)
+    }
+}
+
+struct MotionPath: Hashable, Codable {
+    var start: NormalizedPoint
+    var control1: NormalizedPoint
+    var control2: NormalizedPoint
+    var end: NormalizedPoint
+}
+
+/// Renderer seam: UI/document work stays independent from a future Core Graphics or Metal backend.
 protocol AnimationRendering {
-    func render(document: AnimationDocument, frameIndex: Int, in context: CGContext)
+    func render(project: StudioProject, framePosition: Double, in context: CGContext)
+}
+
+@MainActor
+final class StudioProjectStore: ObservableObject {
+    @Published private(set) var projects: [StudioProject]
+
+    private let fileURL: URL
+    private let persistenceQueue = DispatchQueue(label: "studio.koma.persistence", qos: .utility)
+    private var pendingSave: DispatchWorkItem?
+
+    init() {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        fileURL = documents.appendingPathComponent("KomaProjects.json")
+        if let data = try? Data(contentsOf: fileURL), let decoded = try? JSONDecoder().decode([StudioProject].self, from: data) {
+            projects = decoded
+        } else {
+            projects = StudioProject.samples
+            persist()
+        }
+    }
+
+    func add(_ project: StudioProject) {
+        projects.insert(project, at: 0)
+        persist()
+    }
+
+    func update(_ project: StudioProject) {
+        guard let index = projects.firstIndex(where: { $0.id == project.id }) else { return }
+        projects[index] = project
+        persist()
+    }
+
+    func duplicate(_ project: StudioProject) {
+        var copy = project
+        copy.id = UUID()
+        copy.title += " — копия"
+        copy.updatedLabel = "Только что"
+        copy.frames = project.frames.map { AnimationFrame(strokes: $0.strokes) }
+        projects.insert(copy, at: 0)
+        persist()
+    }
+
+    func delete(_ project: StudioProject) {
+        projects.removeAll { $0.id == project.id }
+        persist()
+    }
+
+    private func persist() {
+        let snapshot = projects
+        let destination = fileURL
+        pendingSave?.cancel()
+        let save = DispatchWorkItem {
+            do {
+                let data = try JSONEncoder().encode(snapshot)
+                try data.write(to: destination, options: .atomic)
+            } catch {
+                NSLog("KOMA project save failed: %@", String(describing: error))
+            }
+        }
+        pendingSave = save
+        persistenceQueue.asyncAfter(deadline: .now() + 0.2, execute: save)
+    }
 }
