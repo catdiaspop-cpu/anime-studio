@@ -16,4 +16,4 @@
 
 Открой `AnimeStudio.xcodeproj` в Xcode 15 или новее и запусти схему `KOMA` на iOS 17+.
 
-GitHub Actions workflow `.github/workflows/ios-build.yml` собирает приложение на macOS и публикует `KOMA-unsigned.ipa` как артефакт. IPA не подписан: перед установкой на устройство его нужно подписать через выбранный sideload-инструмент или Apple development certificate.
+GitHub Actions workflow `.github/workflows/ios-build.yml` собирает приложение на macOS и выкладывает прямой файл `KOMA.ipa` в GitHub Release `latest-ios` (без ZIP-обёртки). Резервная копия также остаётся в артефактах workflow. IPA не подписан: перед установкой на устройство его нужно подписать через выбранный sideload-инструмент или Apple development certificate.

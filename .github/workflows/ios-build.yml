@@ -7,7 +7,11 @@ on:
       - arena/9f4520d0-anime-studio
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: koma-ios-build
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -37,12 +41,24 @@ jobs:
           test -d "$APP_PATH"
           mkdir -p "$RUNNER_TEMP/koma-ipa/Payload"
           ditto "$APP_PATH" "$RUNNER_TEMP/koma-ipa/Payload/KOMA.app"
-          (cd "$RUNNER_TEMP/koma-ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/KOMA-unsigned.ipa" Payload)
+          (cd "$RUNNER_TEMP/koma-ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/KOMA.ipa" Payload)
 
-      - name: Upload IPA artifact
+      - name: Publish direct IPA download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view latest-ios >/dev/null 2>&1; then
+            gh release create latest-ios \
+              --target "$GITHUB_SHA" \
+              --title "KOMA — latest iOS build" \
+              --notes "Unsigned iOS IPA built by GitHub Actions. Sign with your sideloading tool before installing."
+          fi
+          gh release upload latest-ios KOMA.ipa --clobber
+
+      - name: Upload workflow artifact backup
         uses: actions/upload-artifact@v4
         with:
-          name: KOMA-unsigned-ipa
-          path: KOMA-unsigned.ipa
+          name: KOMA-ipa
+          path: KOMA.ipa
           if-no-files-found: error
           retention-days: 14
