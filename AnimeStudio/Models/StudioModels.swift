@@ -134,10 +134,10 @@ enum MotionEasing: String, CaseIterable, Identifiable, Codable {
     func apply(to value: Double) -> Double {
         let t = min(max(value, 0), 1)
         switch self {
-        case .linear: t
-        case .easeInOut: t * t * (3 - 2 * t)
-        case .easeIn: t * t
-        case .easeOut: 1 - (1 - t) * (1 - t)
+        case .linear: return t
+        case .easeInOut: return t * t * (3 - 2 * t)
+        case .easeIn: return t * t
+        case .easeOut: return 1 - (1 - t) * (1 - t)
         }
     }
 }
