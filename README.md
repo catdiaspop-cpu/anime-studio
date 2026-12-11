@@ -76,6 +76,6 @@ src/render.ts    пиксель-арт рендер по чанкам, LOD му�
 src/ui.ts        HUD, тулбар, панель режима бога
 src/input.ts     мышь/тач/пинч/клавиши
 ios/             Xcode-шелл (WKWebView + безопасные зоны)
-.github/workflows/ipa.yml   сборка неподписанного IPA
+.github/workflows/ios-build.yml   сборка неподписанного IPA
 tools/           узловые скрипты для прогонов симуляции и offscreen-скриншотов
 ```
