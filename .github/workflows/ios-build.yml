@@ -52,15 +52,23 @@ jobs:
         run: |
           set -e
           if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
-          cd ios && xcodegen generate
-          ls -la
+          ( cd ios && xcodegen generate )
+          ls -la ios
+
+      - name: Sanity check bundle contents
+        run: |
+          set -e
+          test -f ios/AntNest/www/index.html
+          grep -c 'МУРАВЕЙНИК' ios/AntNest/www/index.html
+          grep -o 'game.js' ios/AntNest/www/index.html | head -1 || true
+          du -h ios/AntNest/www/index.html
 
       - name: Build unsigned app
         shell: bash
         run: |
           set +e
           xcodebuild \
-            -project AntNest.xcodeproj \
+            -project ios/AntNest.xcodeproj \
             -scheme AntNest \
             -configuration Release \
             -sdk iphoneos \
