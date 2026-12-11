@@ -17,6 +17,8 @@ export interface SaveBlob {
   names: string[];
   heroes: { name: string; caste: string; powers: string[]; personality: string }[];
   cam: { x: number; y: number; zoom: number };
+  mutations: string[];
+  archive: any[];
 }
 
 export function saveGame(sim: Sim, cam: { x: number; y: number; zoom: number }) {
@@ -42,6 +44,8 @@ export function saveGame(sim: Sim, cam: { x: number; y: number; zoom: number }) 
       names: sim.ants.filter((a) => a.name).map((a) => a.name),
       heroes,
       cam,
+      mutations: sim.mutations,
+      archive: sim.archive,
     };
     localStorage.setItem(KEY, JSON.stringify(blob));
     return true;

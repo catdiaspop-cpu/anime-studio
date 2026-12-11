@@ -1,6 +1,6 @@
 import { Ant } from './entities';
 import { MAP_H, MAP_W, T, TILE, World } from './world';
-import { TAU, clamp, hash2, lerp } from './util';
+import { TAU, clamp, hash2, lerp, lerpAngle } from './util';
 import type { Sim } from './sim';
 
 export interface Camera {
@@ -35,6 +35,8 @@ export class Renderer {
   w = 0;
   h = 0;
   time = 0;
+  /** interpolation factor between the previous and the current sim step */
+  alpha = 1;
   /** tile hover for brush */
   hover = { x: 0, y: 0, inside: false };
   showPheromones = true;
@@ -600,10 +602,22 @@ export class Renderer {
 
   drawAnts(ctx: CanvasRenderingContext2D, sim: Sim) {
     const z = this.cam.zoom;
-    // LOD thresholds
     for (const a of sim.ants) {
       if (!a.alive) continue;
+      // smooth camera-scale movement instead of jumping tile to tile
+      const ix = a.px + (a.x - a.px) * this.alpha;
+      const iy = a.py + (a.y - a.py) * this.alpha;
+      const ia = lerpAngle(a.pa, a.angle, this.alpha);
+      const ox = a.x;
+      const oy = a.y;
+      const oa = a.angle;
+      a.x = ix;
+      a.y = iy;
+      a.angle = ia;
       this.drawAnt(ctx, a, z, sim);
+      a.x = ox;
+      a.y = oy;
+      a.angle = oa;
     }
   }
 

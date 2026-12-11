@@ -102,6 +102,9 @@ export class Ant {
   vy = 0;
   /** leg animation phase */
   phase = 0;
+  px = 0;
+  py = 0;
+  pa = 0;
   /** walking animation strength 0..1 */
   gait = 0;
 
@@ -133,6 +136,7 @@ export class Ant {
   digTiles = 0;
   meals = 0;
   fights = 0;
+  delivered = 0;
 
   constructor(id: number, caste: Caste, x: number, y: number, genome: Genome) {
     this.id = id;
@@ -259,3 +263,15 @@ export function clampHp(h: number) {
 export function antWorld(w: World, a: Ant) {
   return { tx: Math.floor(a.x / 12), ty: Math.floor(a.y / 12), w };
 }
+
+export type MutationId = 'strongJaws' | 'lean' | 'fecund' | 'swiftBrood' | 'carriers' | 'plague' | 'deepBreath';
+
+export const MUTATIONS: Record<MutationId, { name: string; desc: string; apply: string }> = {
+  strongJaws: { name: 'Крепкие Жвалы', desc: 'Копают на 40% быстрее', apply: 'dig' },
+  lean: { name: 'Скудный Обмен', desc: 'Едят на 20% меньше', apply: 'meta' },
+  fecund: { name: 'Плодовитость', desc: 'Матка откладывает на 35% больше яиц', apply: 'lay' },
+  swiftBrood: { name: 'Быстрое Созревание', desc: 'Няньки растят личинок быстрее', apply: 'brood' },
+  carriers: { name: 'Носильщики', desc: '+50% еды за ходку', apply: 'carry' },
+  plague: { name: 'Ярость', desc: 'Солдаты бьют на 40% сильнее', apply: 'combat' },
+  deepBreath: { name: 'Глубокое Дыхание', desc: 'Камеры лучше проветриваются', apply: 'air' },
+};

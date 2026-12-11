@@ -6,6 +6,8 @@ import { InputController, type Tool } from './input';
 import type { ChamberType } from './world';
 import { clearSave, loadSave, saveGame } from './save';
 
+const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 // ipa shell: expose a tiny flag so the UI can hide the browser-only bits
 if ((window as any).webkit?.messageHandlers?.antnest) (window as any).__ANTNEST_APP__ = true;
@@ -16,6 +18,15 @@ const seed = Number(params.get('seed') ?? saved?.seed ?? Math.floor(Math.random(
 
 let sim = new Sim({ seed });
 let restored = false;
+try {
+  const muts = JSON.parse(localStorage.getItem('antnest.mutations') ?? '[]');
+  for (const m of muts) sim.applyMutation(m);
+  sim.mutations = muts;
+  const arch = JSON.parse(localStorage.getItem('antnest.archive') ?? '[]');
+  if (Array.isArray(arch)) sim.archive = arch;
+} catch {
+  /* ignore */
+}
 if (saved && saved.seed === seed) {
   // fast-forward background simulation roughly to the saved day, then re-apply dug tunnels
   sim.time = saved.time;
@@ -110,6 +121,19 @@ const ui = new UI(sim, {
     location.search = '?seed=' + s + '&fresh=1';
   },
   toggleSandbox: () => {},
+  restartWithMutation: (id) => {
+    const all = [...(saved?.mutations ?? []), ...sim.mutations];
+    if (!all.includes(id)) all.push(id);
+    try {
+      localStorage.setItem('antnest.mutations', JSON.stringify(all.slice(-8)));
+      localStorage.setItem('antnest.archive', JSON.stringify([...(saved?.archive ?? []), ...sim.archive].slice(0, 40)));
+    } catch {
+      /* ignore */
+    }
+    clearSave();
+    const s2 = Math.floor(Math.random() * 1e9);
+    location.search = '?seed=' + s2 + '&fresh=1';
+  },
 });
 
 const input = new InputController(canvas, sim, cam, renderer, ui);
@@ -150,6 +174,8 @@ function frame(now: number) {
   }
   if (steps === 5) acc = 0;
 
+  // render one physics step behind and interpolate for smooth motion
+  renderer.alpha = clamp01(acc / STEP);
   renderer.render(sim, dt);
   ui.update(dt);
   renderer.drawScreenFX(renderer.ctx, sim);
@@ -181,6 +207,18 @@ setInterval(() => {
   }
 }, 15000);
 window.addEventListener('beforeunload', () => saveGame(sim, { x: cam.x, y: cam.y, zoom: cam.zoom }));
+
+// chronicle button
+if (!document.getElementById('btn-chronicle')) {
+  const chronBtn = document.createElement('button');
+  chronBtn.id = 'btn-chronicle';
+  chronBtn.title = 'Летопись героев';
+  chronBtn.textContent = '📜';
+  document.querySelector('.top-actions')!.insertBefore(chronBtn, document.getElementById('btn-god'));
+  chronBtn.addEventListener('click', () => ui.openChronicle());
+} else {
+  document.getElementById('btn-chronicle')!.addEventListener('click', () => ui.openChronicle());
+}
 
 if (restored) ui.toast('Муравейник восстановлен из сохранения');
 console.log('🐜 Ant Nest ready. seed=', seed, 'restored=', restored);

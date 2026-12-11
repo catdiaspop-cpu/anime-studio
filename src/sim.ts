@@ -1,5 +1,7 @@
 import {
   Ant,
+  MUTATIONS,
+  type MutationId,
   type AntTask,
   type Caste,
   type Corpse,
@@ -95,6 +97,16 @@ export class Sim {
 
   /** god-mode resources */
   essence = 0;
+
+  /** chronicle of fallen heroes */
+  archive: { name: string; caste: string; powers: string[]; dug: number; delivered: number; fights: number; age: number; cause: string }[] = [];
+  /** legacy mutations carried between colonies */
+  mutations: MutationId[] = [];
+  mut = { dig: 1, gather: 1, meta: 1, lay: 1, combat: 1, carry: 1 };
+  collapsed = false;
+  collapseT = 0;
+  ventBonus = 0;
+  broodSpeed = 0;
 
   eventLog: { t: number; text: string; kind: 'info' | 'good' | 'bad' | 'hero' }[] = [];
 
@@ -497,6 +509,34 @@ export class Sim {
     }
   }
 
+  applyMutation(id: MutationId) {
+    if (!this.mutations.includes(id)) this.mutations.push(id);
+    switch (id) {
+      case 'strongJaws':
+        this.mut.dig *= 1.4;
+        break;
+      case 'lean':
+        this.mut.meta *= 0.8;
+        break;
+      case 'fecund':
+        this.mut.lay *= 1.35;
+        break;
+      case 'carriers':
+        this.mut.carry *= 1.5;
+        break;
+      case 'plague':
+        this.mut.combat *= 1.4;
+        break;
+      case 'deepBreath':
+        this.mut.gather *= 1;
+        this.ventBonus += 1;
+        break;
+      case 'swiftBrood':
+        this.broodSpeed += 0.5;
+        break;
+    }
+  }
+
   setPersonality(ant: Ant, text: string) {
     ant.personality = text;
   }
@@ -669,9 +709,9 @@ export class Sim {
     // lay eggs
     const pop = this.ants.filter((a) => a.alive).length;
     const nestBonus = 1 + this.world.chambers.filter((c) => c.type === 'nursery').length * 0.55;
-    const airFactor = clamp(this.world.chambers.find((c) => c.type === 'queen')?.air ?? 1, 0.25, 1.15);
+    const airFactor = clamp((this.world.chambers.find((c) => c.type === 'queen')?.air ?? 1) + this.ventBonus * 0.08, 0.25, 1.3);
     const winterFactor = this.season === 'winter' ? 0.25 : 1;
-    const layRate = 1.15 * nestBonus * airFactor * winterFactor * clamp(this.stats.food / 30, 0.15, 1.5);
+    const layRate = 1.15 * nestBonus * airFactor * winterFactor * clamp(this.stats.food / 30, 0.15, 1.5) * this.mut.lay;
     if (pop < this.nestCapacity && this.eggs.length < this.nurseryCapacity && this.stats.food > 10) {
       if (this.rnd() < layRate * dt) {
         const roll = this.rnd();
@@ -775,6 +815,10 @@ export class Sim {
       const thinkPhase = ((a.id * 0.137) % thinkEvery) / thinkEvery;
       const think = this.time / thinkEvery + thinkPhase;
       const shouldThink = Math.floor(think) !== Math.floor((this.time - dt) / thinkEvery + thinkPhase);
+
+      a.px = a.x;
+      a.py = a.y;
+      a.pa = a.angle;
 
       // movement target resolution
       let tx = a.targetTx * TILE + TILE / 2;
@@ -1033,7 +1077,7 @@ export class Sim {
       const tx = a.targetTx;
       const ty = a.targetTy;
       if (this.world.canDig(tx, ty) && this.world.digOrder[ty * MAP_W + tx] && this.world.isFrontier(tx, ty)) {
-        const power = (a.powers.includes('tunneler') ? 3.4 : 1.35) * a.genome.strength;
+        const power = (a.powers.includes('tunneler') ? 3.4 : 1.35) * a.genome.strength * this.mut.dig;
         const done = this.world.dig(tx, ty, power);
         a.digT = 0.3;
         if (done) {
@@ -1073,9 +1117,9 @@ export class Sim {
         (f) => Math.abs(f.x - a.x) < TILE * 1.4 && Math.abs(f.y - a.y) < TILE * 1.4 && f.taken < f.max,
       );
       if (f) {
-        const amount = Math.min(1, f.max - f.taken);
+        const amount = Math.min(1, f.max - f.taken) * this.mut.gather;
         f.taken += amount;
-        a.carrying = f.value * amount;
+        a.carrying = f.value * amount * this.mut.carry;
         a.carryKind = f.kind === 'corpse' ? 'corpse' : f.kind === 'fungus' ? 'leaf' : (f.kind as any);
         a.targetItemId = -1;
         if (f.taken >= f.max) this.food = this.food.filter((x) => x !== f);
@@ -1092,7 +1136,7 @@ export class Sim {
     if (a.task === 'fight') {
       const p = this.nearestPredator(a.x, a.y, 42);
       if (p && p.hp > 0) {
-        const dmg = (a.powers.includes('warden') ? 0.4 : 0.18) * a.genome.strength;
+        const dmg = (a.powers.includes('warden') ? 0.4 : 0.18) * a.genome.strength * this.mut.combat;
         p.hp -= dmg;
         a.fights++;
         a.aura = 0.4;
@@ -1107,7 +1151,7 @@ export class Sim {
     if (a.task === 'nurse') {
       const e = this.eggs.find((e) => Math.hypot(e.x - a.x, e.y - a.y) < TILE * 2.2);
       if (e && this.stats.food > 12 && e.age < e.hatch) {
-        e.age += 0.28;
+        e.age += 0.28 + this.broodSpeed * 0.2;
         this.stats.food -= 0.05;
         a.meals++;
       }
@@ -1151,6 +1195,7 @@ export class Sim {
     a.targetTx = -1;
     a.targetTy = -1;
     a.meals++;
+    a.delivered += val;
     if (a.hero) a.aura = 1;
   }
 
@@ -1335,8 +1380,19 @@ export class Sim {
       this.corpses.push({ x: a.x, y: a.y, life: 45, kind: 'ant', angle: a.angle });
     }
     if (a.hero) {
-      this.log(`☠ ${a.name || 'Герой'} погиб${reason === 'age' ? ' от старости' : ' в бою'}. Муравейник помнит.`, 'bad');
+      this.log(`☠ ${a.name || 'Герой'} погиб${reason === 'age' ? ' от старости' : reason === 'starve' ? ' от голода' : ' в бою'}. Муравейник помнит.`, 'bad');
       this.stats.essence += 5;
+      this.archive.unshift({
+        name: a.name || 'Безымянный',
+        caste: a.caste,
+        powers: a.powers.slice(),
+        dug: a.digTiles,
+        delivered: Math.round(a.delivered),
+        fights: a.fights,
+        age: Math.round(a.age),
+        cause: reason,
+      });
+      if (this.archive.length > 40) this.archive.pop();
     }
     if (this.selectedAntId === a.id) this.selectedAntId = null;
   }
@@ -1363,7 +1419,7 @@ export class Sim {
 
     // consumption
     let consumption = 0;
-    for (const a of alive) consumption += 0.0016 * a.genome.metabolism * (a.caste === 'queen' ? 0.5 : 1);
+    for (const a of alive) consumption += 0.0016 * a.genome.metabolism * (a.caste === 'queen' ? 0.5 : 1) * this.mut.meta;
     consumption += this.eggs.length * 0.0014;
     const before = this.stats.food;
     this.stats.food = Math.max(0, this.stats.food - consumption * dt * 4);
@@ -1378,6 +1434,17 @@ export class Sim {
       this.stats.danger = Math.min(1, this.stats.danger + dt * 0.05);
     } else {
       this.stats.danger = Math.max(0, this.stats.danger - dt * 0.02);
+    }
+
+    const workers = alive.filter((a) => a.caste !== 'queen').length;
+    if (workers === 0) {
+      this.collapseT += dt;
+      if (this.collapseT > 40 && !this.collapsed) {
+        this.collapsed = true;
+        this.log('Колония погибла. Осталась только матка...', 'bad');
+      }
+    } else {
+      this.collapseT = 0;
     }
 
     const qc = this.world.chambers.find((c) => c.type === 'queen');

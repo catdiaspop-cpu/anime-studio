@@ -1,4 +1,4 @@
-import { POWER_INFO, PERSONALITIES, type HeroPower } from './entities';
+import { MUTATIONS, POWER_INFO, PERSONALITIES, type HeroPower, type MutationId } from './entities';
 import { SEASON_INFO, type Sim } from './sim';
 import type { Camera, Renderer } from './render';
 import { chamberName } from './names';
@@ -22,6 +22,7 @@ export interface UICallbacks {
   toggleField: (which: 'pheromones' | 'dig' | 'labels') => void;
   reset: () => void;
   toggleSandbox: () => void;
+  restartWithMutation: (id: MutationId) => void;
 }
 
 export class UI {
@@ -217,7 +218,91 @@ export class UI {
     log.innerHTML = recent.map((e) => `<div class="log-line ${e.kind}">${e.text}</div>`).join('');
 
     this.refreshGodPanel();
+    this.updateChronicle();
+    this.updateCollapse();
   }
+
+  updateChronicle() {
+    if (!this.chronicleEl) {
+      const el = document.createElement('aside');
+      el.id = 'chronicle';
+      document.body.appendChild(el);
+      this.chronicleEl = el;
+    }
+    if (!this.chronicleOpen) {
+      this.chronicleEl.classList.remove('open');
+      return;
+    }
+    const list = this.sim.archive.slice(0, 12);
+    this.chronicleEl.classList.add('open');
+    this.chronicleEl.innerHTML = `
+      <div class="panel-head"><b>📜 Летопись героев</b><button id="ch-close" class="x">✕</button></div>
+      ${list.length === 0 ? '<div class="gp-empty">Пока никто не пал. Возвышай муравьёв — и они оставят след.</div>' : ''}
+      ${list
+        .map(
+          (h) => `<div class="ch-hero">
+            <div class="ch-name">${escapeHtml(h.name)}</div>
+            <div class="ch-meta">${casteName(h.caste)} · ${h.powers.map((p) => (POWER_INFO as any)[p]?.name ?? p).join(', ') || 'без сил'}</div>
+            <div class="ch-stats">⛏ ${h.dug} · 🌰 ${h.delivered} · ⚔ ${h.fights} · ${h.cause === 'age' ? 'умер от старости' : h.cause === 'starve' ? 'умер от голода' : 'погиб в бою'}</div>
+          </div>`,
+        )
+        .join('')}
+    `;
+    this.chronicleEl.querySelector('#ch-close')!.addEventListener('click', () => {
+      this.chronicleOpen = false;
+    });
+  }
+
+  updateCollapse() {
+    if (!this.sim.collapsed) return;
+    if (document.getElementById('collapse')) return;
+    const ids = this.rollMutations(3);
+    const el = document.createElement('div');
+    el.id = 'collapse';
+    el.className = 'collapse';
+    el.innerHTML = `
+      <div class="col-box">
+        <div class="col-title">🐜 Колония погибла</div>
+        <div class="col-sub">Муравейник прожил ${this.sim.stats.day} дней и оставил ${this.sim.archive.length} записей в летописи.</div>
+        <div class="col-hint">Выбери мутацию — она останется с новой колонией навсегда.</div>
+        <div class="col-muts">
+          ${ids
+            .map(
+              (id) => `<button class="col-mut" data-mut="${id}">
+              <b>${MUTATIONS[id].name}</b><span>${MUTATIONS[id].desc}</span>
+            </button>`,
+            )
+            .join('')}
+        </div>
+        <div class="col-actions">
+          <button class="gp-btn" id="col-look">Остаться и смотреть</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(el);
+    el.querySelectorAll<HTMLButtonElement>('[data-mut]').forEach((b) => {
+      b.onclick = () => this.cb.restartWithMutation(b.dataset.mut as MutationId);
+    });
+    el.querySelector('#col-look')!.addEventListener('click', () => {
+      this.sim.collapsed = false;
+      el.remove();
+    });
+  }
+
+  rollMutations(n: number): MutationId[] {
+    const all = Object.keys(MUTATIONS) as MutationId[];
+    const pool = all.filter((m) => !this.sim.mutations.includes(m));
+    const out: MutationId[] = [];
+    while (out.length < n && pool.length) out.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+    return out;
+  }
+
+  openChronicle() {
+    this.chronicleOpen = !this.chronicleOpen;
+  }
+
+  chronicleEl: HTMLElement | null = null;
+  chronicleOpen = false;
 
   refreshGodPanel() {
     if (!this.godPanelOpen) return;
@@ -247,6 +332,11 @@ export class UI {
       <div class="gp-ant">
         <div class="gp-name">${a.hero ? '★ ' : ''}${escapeHtml(a.name || casteName(a.caste))}</div>
         <div class="gp-meta">${casteName(a.caste)} · здоровье ${Math.round(a.hp * 100)}% · возраст ${Math.round(a.age)}с</div>
+        <div class="gp-stats">
+          <span>⛏ ${a.digTiles}</span><span>🌰 ${Math.round(a.delivered)}</span>
+          <span>⚔ ${a.fights}</span><span>🥚 ${a.meals}</span>
+        </div>
+        ${a.personality ? `<div class="gp-pers">${escapeHtml(a.personality)}</div>` : ''}
       </div>
       <div class="gp-row">
         <input id="gp-name" class="gp-input" maxlength="28" placeholder="Имя муравья" value="${escapeAttr(a.name)}" />

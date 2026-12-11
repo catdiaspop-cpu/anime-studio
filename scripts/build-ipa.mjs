@@ -67,6 +67,7 @@ ${cssClean}
   <div class="top-actions">
     <button id="btn-home" title="К центру гнезда">🏠</button>
     <button id="btn-layers" title="Слои">🗂</button>
+    <button id="btn-chronicle" title="Летопись героев">📜</button>
     <button id="btn-god" title="Режим бога">✨</button>
     <button id="btn-speed" title="Скорость">1×</button>
     <button id="btn-pause" title="Пауза">⏸</button>
