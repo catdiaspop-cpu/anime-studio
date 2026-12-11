@@ -89,6 +89,22 @@ jobs:
             exit "$result"
           fi
 
+      - name: Verify the app bundle actually contains the game
+        run: |
+          set -e
+          APP_PATH=$(find "$RUNNER_TEMP/antnest-build/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.app' | head -n1)
+          echo "app: $APP_PATH"
+          test -f "$APP_PATH/Info.plist"
+          HTML=$(find "$APP_PATH" -name index.html | head -n1)
+          if [ -z "$HTML" ]; then
+            echo "::error::index.html is missing from the app bundle"
+            find "$APP_PATH" -maxdepth 2 | head -40
+            exit 1
+          fi
+          echo "game bundle: ${HTML#$APP_PATH/} ($(du -h "$HTML" | cut -f1))"
+          grep -q 'МУРАВЕЙНИК' "$HTML"
+          echo "bundle contents:"; find "$APP_PATH" -maxdepth 2 | sed "s|$APP_PATH/||" | sort | head -25
+
       - name: Package unsigned IPA
         run: |
           set -e

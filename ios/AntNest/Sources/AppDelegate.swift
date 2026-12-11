@@ -52,11 +52,18 @@ final class GameViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     private func loadGame() {
-        guard let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "www") else {
-            showError("Не найден index.html в бандле")
+        // xcodegen can copy the web bundle either as a folder reference (www/index.html)
+        // or flattened into the bundle root — support both.
+        let candidates: [URL?] = [
+            Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "www"),
+            Bundle.main.url(forResource: "index", withExtension: "html"),
+        ]
+        guard let url = candidates.compactMap({ $0 }).first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
+            let listing = (try? FileManager.default.contentsOfDirectory(atPath: Bundle.main.bundlePath)) ?? []
+            showError("Не найден index.html в бандле. Содержимое: " + listing.joined(separator: ", "))
             return
         }
-        webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        webView.loadFileURL(url, allowingReadAccessTo: Bundle.main.bundleURL)
         loaded = true
     }
 
