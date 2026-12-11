@@ -1,0 +1,114 @@
+name: iOS build
+
+# Builds an *unsigned* .ipa on a macOS runner and publishes it as a direct download.
+# Install with a sideloading tool (AltStore / Sideloadly / TrollStore).
+# An unsigned IPA will not install on a stock device without re-signing.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - arena/d85cf1f9-anime-studio
+
+permissions:
+  contents: write
+
+concurrency:
+  group: antnest-ios-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # NOTE: macos-14 / macos-14-arm64 are rejected by this repository's plan.
+    # macos-15-intel is the runner that the previous iOS build used successfully.
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install JS deps
+        run: npm ci || npm install
+
+      - name: Build self-contained web bundle
+        run: npm run build:ipa
+
+      - name: Copy bundle into the app
+        run: |
+          set -e
+          mkdir -p ios/AntNest/www
+          cp dist-ipa/index.html ios/AntNest/www/index.html
+          ls -la ios/AntNest/www
+
+      - name: Generate Xcode project
+        run: |
+          set -e
+          if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
+          cd ios && xcodegen generate
+          ls -la
+
+      - name: Build unsigned app
+        shell: bash
+        run: |
+          set +e
+          xcodebuild \
+            -project AntNest.xcodeproj \
+            -scheme AntNest \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/antnest-build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            EXPANDED_CODE_SIGN_IDENTITY="" \
+            build > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          result=$?
+          cat "$RUNNER_TEMP/xcodebuild.log"
+          if [ "$result" -ne 0 ]; then
+            while IFS= read -r diagnostic; do
+              echo "::error::$diagnostic"
+            done < <(grep -E 'error:|fatal error:' "$RUNNER_TEMP/xcodebuild.log" | tail -n 30)
+            exit "$result"
+          fi
+
+      - name: Package unsigned IPA
+        run: |
+          set -e
+          APP_PATH=$(find "$RUNNER_TEMP/antnest-build/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.app' | head -n1)
+          echo "app: $APP_PATH"
+          test -d "$APP_PATH"
+          mkdir -p "$RUNNER_TEMP/antnest-ipa/Payload"
+          ditto "$APP_PATH" "$RUNNER_TEMP/antnest-ipa/Payload/AntNest.app"
+          (cd "$RUNNER_TEMP/antnest-ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/AntNest.ipa" Payload)
+          ls -lh "$GITHUB_WORKSPACE/AntNest.ipa"
+
+      - name: Publish direct IPA download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          if ! gh release view latest-ios >/dev/null 2>&1; then
+            gh release create latest-ios \
+              --target "$GITHUB_SHA" \
+              --title "Муравейник — latest iOS build" \
+              --notes "Unsigned iOS IPA built by GitHub Actions. Sign with your sideloading tool before installing."
+          fi
+          gh release upload latest-ios AntNest.ipa --clobber
+
+      - name: Upload artifact backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: AntNest-unsigned-ipa
+          path: AntNest.ipa
+          if-no-files-found: error
+          retention-days: 14

@@ -50,7 +50,8 @@ npm run build      # web-сборка
 `npm run build:ipa` → один самодостаточный `index.html` (79 КБ, без внешних запросов)
 → копируется в Xcode-проект → `xcodebuild` с `CODE_SIGNING_ALLOWED=NO` → `Payload/*.app` → zip → `.ipa`.
 
-Артефакт: **Actions → AntNestIPA → AntNest-unsigned-ipa**.
+Артефакт: **Actions → iOS build → AntNest-unsigned-ipa**, а также прямая ссылка в релизе
+**`latest-ios`** (как в прошлом проекте этого репозитория).
 
 > Неподписанный `.ipa` сам не установится на обычный iPhone: нужен сайдлоад
 > (AltStore / Sideloadly — переподпись каждые 7 дней бесплатным Apple ID) или TrollStore.
