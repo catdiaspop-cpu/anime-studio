@@ -85,44 +85,54 @@ export class UI {
     this.refreshGodPanel();
   }
 
+  private on(id: string, ev: string, fn: (e: any) => void) {
+    const el = document.getElementById(id);
+    if (!el) {
+      console.warn('[antnest] missing element #' + id);
+      return;
+    }
+    el.addEventListener(ev, fn);
+  }
+
   bind() {
-    $('#btn-pause').onclick = () => this.cb.togglePause();
-    $('#btn-speed').onclick = () => {
+    this.on('btn-pause', 'click', () => this.cb.togglePause());
+    this.on('btn-speed', 'click', () => {
       const speeds = [1, 2, 4];
       const cur = speeds.indexOf(this.sim.gameSpeed);
       const next = speeds[(cur + 1) % speeds.length];
       this.sim.gameSpeed = next;
-      $('#btn-speed').textContent = next + '×';
+      const btn = document.getElementById('btn-speed');
+      if (btn) btn.textContent = next + '×';
       this.cb.setSpeed(next);
-    };
-    $('#btn-god').onclick = () => {
+    });
+    this.on('btn-god', 'click', () => {
       this.godPanelOpen = !this.godPanelOpen;
       this.el.god.classList.toggle('open', this.godPanelOpen);
       this.refreshGodPanel();
-    };
-    $('#btn-phero').onclick = () => this.cb.spawnHero();
-    $('#btn-home').onclick = () => this.cb.centerOn(this.sim.nestPos.x, this.sim.nestPos.y);
-    $('#btn-close-god').onclick = () => {
+    });
+    this.on('btn-phero', 'click', () => this.cb.spawnHero());
+    this.on('btn-home', 'click', () => this.cb.centerOn(this.sim.nestPos.x, this.sim.nestPos.y));
+    this.on('btn-close-god', 'click', () => {
       this.godPanelOpen = false;
       this.el.god.classList.remove('open');
-    };
-    $('#btn-close-panel').onclick = () => {
+    });
+    this.on('btn-close-panel', 'click', () => {
       this.panelOpen = false;
       this.el.panel.classList.remove('open');
-    };
-    $('#btn-layers').onclick = () => {
+    });
+    this.on('btn-layers', 'click', () => {
       this.el.panel.classList.toggle('open');
-    };
+    });
     document.querySelectorAll<HTMLElement>('[data-field]').forEach((b) => {
-      b.onclick = () => {
+      b.addEventListener('click', () => {
         const f = b.dataset.field as 'pheromones' | 'dig' | 'labels';
         this.cb.toggleField(f);
         b.classList.toggle('off');
-      };
+      });
     });
-    $('#btn-reset').onclick = () => {
+    this.on('btn-reset', 'click', () => {
       if (confirm('Начать новый муравейник?')) this.cb.reset();
-    };
+    });
   }
 
   openBuildMenu() {
@@ -209,8 +219,12 @@ export class UI {
         <span>⛏ ${s.dugTiles}</span>
         <span>☠ ${s.deaths}</span>
         <span>✨ ${Math.floor(this.sim.stats.essence)}</span>
+        <span class="ver" id="ver-stamp"></span>
       </div>
     `;
+
+    const ver = document.getElementById('ver-stamp');
+    if (ver) ver.textContent = 'v' + ((window as any).__ANTNEST_BUILD__ ?? '');
 
     // event log
     const log = this.el.log;

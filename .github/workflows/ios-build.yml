@@ -41,6 +41,13 @@ jobs:
       - name: Build self-contained web bundle
         run: npm run build:ipa
 
+      - name: Smoke-test the bundle in a headless DOM
+        run: |
+          set -e
+          node tools/bundletest.cjs | tee /tmp/smoke.txt
+          grep -q 'errors: 0' /tmp/smoke.txt
+          grep -q 'frames scheduled: [1-9]' /tmp/smoke.txt
+
       - name: Copy bundle into the app
         run: |
           set -e

@@ -46,6 +46,19 @@ const cssClean = cssCode
   .replace(/@import url\([^)]*\);?/g, '')
   .replace(/font-family:\s*'Press Start 2P',\s*/g, 'font-family: ');
 
+// The iOS shell markup is taken from index.html so the two can never drift apart
+// (a missing button here used to crash bind() and leave a black canvas).
+function buildShell() {
+  const src = readFileSync('index.html', 'utf8');
+  const body = src
+    .slice(src.indexOf('<body>') + 6, src.lastIndexOf('</body>'))
+    // drop the module <script> tag: the bundle is injected separately as an IIFE
+    .replace(/<script[^>]*type="module"[^>]*><\/script>/gi, '')
+    .replace(/<script[^>]*src=[^>]*><\/script>/gi, '');
+  return body.trim();
+}
+const shell = buildShell();
+
 const html = `<!doctype html>
 <html lang="ru">
 <head>
@@ -62,35 +75,7 @@ ${cssClean}
 </head>
 <body>
 <canvas id="game"></canvas>
-<header id="topbar">
-  <div class="brand"><span class="logo">🐜</span><span class="brand-t">МУРАВЕЙНИК</span></div>
-  <div class="top-actions">
-    <button id="btn-home" title="К центру гнезда">🏠</button>
-    <button id="btn-layers" title="Слои">🗂</button>
-    <button id="btn-chronicle" title="Летопись героев">📜</button>
-    <button id="btn-god" title="Режим бога">✨</button>
-    <button id="btn-speed" title="Скорость">1×</button>
-    <button id="btn-pause" title="Пауза">⏸</button>
-  </div>
-</header>
-<div id="hud-left"></div>
-<div id="event-log"></div>
-<div id="toolbar"></div>
-<aside id="side-panel" class="open">
-  <div class="panel-head"><b>Слои</b><button id="btn-close-panel" class="x">✕</button></div>
-  <button class="layer-btn" data-field="pheromones">🌿 Феромоны</button>
-  <button class="layer-btn" data-field="dig">⛏ Приказы копать</button>
-  <button class="layer-btn" data-field="labels">🏷 Имена героев</button>
-  <div class="panel-sep"></div>
-  <div class="panel-hint"><b>Управление</b><br />Тап — инструмент<br />Два пальца — двигать карту<br />Щипок — зум</div>
-  <div class="panel-sep"></div>
-  <button id="btn-reset" class="layer-btn danger">🧨 Новый муравейник</button>
-</aside>
-<aside id="god-panel"></aside>
-<div id="toast"></div>
-<div id="tooltip"></div>
-<div id="fps"></div>
-<div id="build-menu" class="build-menu"></div>
+${shell}
 <script>${jsCode.replace(/<\/script>/gi, '<\\/script>')}</script>
 </body>
 </html>

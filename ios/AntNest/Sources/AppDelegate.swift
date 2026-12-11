@@ -77,6 +77,31 @@ final class GameViewController: UIViewController, WKNavigationDelegate, WKUIDele
         view.addSubview(label)
     }
 
+    // MARK: - JS dialogs (WKWebView ignores them without a WKUIDelegate)
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping () -> Void
+    ) {
+        let alert = UIAlertController(title: "Муравейник", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Ок", style: .default) { _ in completionHandler() })
+        present(alert, animated: true)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        let alert = UIAlertController(title: "Муравейник", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Отмена", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "Да", style: .default) { _ in completionHandler(true) })
+        present(alert, animated: true)
+    }
+
     // MARK: - Safe area -> CSS vars so the HUD never hides under the notch
 
     override func viewSafeAreaInsetsDidChange() {

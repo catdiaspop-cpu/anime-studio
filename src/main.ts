@@ -8,6 +8,29 @@ import { clearSave, loadSave, saveGame } from './save';
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
+export const BUILD = '0.6.0';
+
+function fatalOverlay(err: unknown) {
+  const msg = err instanceof Error ? `${err.name}: ${err.message}\n${err.stack ?? ''}` : String(err);
+  let box = document.getElementById('fatal');
+  if (!box) {
+    box = document.createElement('pre');
+    box.id = 'fatal';
+    box.style.cssText =
+      'position:fixed;inset:auto 8px 8px 8px;max-height:60vh;overflow:auto;z-index:9999;' +
+      'background:rgba(40,8,8,.96);border:1px solid #ff6b6b;color:#ffd7d7;border-radius:10px;' +
+      'padding:12px;font:11px/1.5 ui-monospace,monospace;white-space:pre-wrap;margin:0';
+    document.body.appendChild(box);
+  }
+  const text = `🐜 Муравейник ${BUILD}\n${msg}`;
+  box.textContent = box.dataset.boot ? text : box.textContent + '\n\n' + text;
+}
+
+window.addEventListener('error', (e) => fatalOverlay(e.error ?? e.message));
+window.addEventListener('unhandledrejection', (e) => fatalOverlay(e.reason));
+console.log('[antnest] build', BUILD);
+(window as any).__ANTNEST_BUILD__ = BUILD;
+
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 // ipa shell: expose a tiny flag so the UI can hide the browser-only bits
 if ((window as any).webkit?.messageHandlers?.antnest) (window as any).__ANTNEST_APP__ = true;
@@ -199,6 +222,10 @@ cam.zoom = 0.65;
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') input.pendingBuild = null;
 });
+
+// boot marker for the fatal overlay
+const fatalEl = document.getElementById('fatal');
+if (fatalEl) fatalEl.dataset.boot = String(Date.now());
 
 // autosave
 setInterval(() => {
