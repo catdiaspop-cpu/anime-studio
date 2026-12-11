@@ -47,11 +47,16 @@ jobs:
       # repository are not readable from every environment.
       - name: Smoke-test the bundle in a headless DOM
         shell: bash
+        continue-on-error: false
         run: |
+          set +e
+          node -v
+          node -e "require('jsdom'); console.log('jsdom ok')" 2>&1 | head -5
           node tools/bundletest.cjs > "$RUNNER_TEMP/smoke.txt" 2>&1
           code=$?
+          echo "smoke exit: $code"
           cat "$RUNNER_TEMP/smoke.txt"
-          if [ $code -ne 0 ] || ! grep -q 'SMOKE OK' "$RUNNER_TEMP/smoke.txt"; then
+          if [ "$code" -ne 0 ] || ! grep -q 'SMOKE OK' "$RUNNER_TEMP/smoke.txt"; then
             echo "::error::bundle smoke test failed (exit $code)"
             while IFS= read -r line; do
               [ -n "$line" ] && echo "::error::$line"
