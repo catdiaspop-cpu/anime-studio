@@ -43,8 +43,21 @@ jobs:
 
       # Fails the build if the bundle throws on boot or never starts its loop —
       # that is exactly what produced the black canvas in the shipped app.
+      # Output is echoed back as ::error:: annotations, since raw step logs of this
+      # repository are not readable from every environment.
       - name: Smoke-test the bundle in a headless DOM
-        run: node tools/bundletest.cjs
+        shell: bash
+        run: |
+          node tools/bundletest.cjs > "$RUNNER_TEMP/smoke.txt" 2>&1
+          code=$?
+          cat "$RUNNER_TEMP/smoke.txt"
+          if [ $code -ne 0 ] || ! grep -q 'SMOKE OK' "$RUNNER_TEMP/smoke.txt"; then
+            echo "::error::bundle smoke test failed (exit $code)"
+            while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error::$line"
+            done < <(tail -n 20 "$RUNNER_TEMP/smoke.txt")
+            exit 1
+          fi
 
       - name: Copy bundle into the app
         run: |
