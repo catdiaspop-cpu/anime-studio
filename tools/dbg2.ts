@@ -1,0 +1,10 @@
+import { Sim } from '../src/sim';
+import { TILE } from '../src/world';
+const sim = new Sim({ seed: 12345 });
+const surfY = sim.world.surfaceY[200] * TILE;
+for (let i = 0; i < 60 * 90; i++) sim.update(1 / 60);
+const above = sim.ants.filter(a => a.y < surfY).length;
+const tasks: any = {};
+sim.ants.forEach(a => (tasks[a.task] = (tasks[a.task] || 0) + 1));
+console.log({ pop: sim.stats.population, above, tasks, food: sim.stats.food.toFixed(1), foodItems: sim.food.length, carrying: sim.ants.filter(a=>a.carrying>0).length, dug: sim.stats.dugTiles });
+console.log('sample ant', sim.ants.slice(0,6).map(a=>({c:a.caste,t:a.task,x:(a.x/TILE|0),y:(a.y/TILE|0),carry:a.carrying})));

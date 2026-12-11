@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0a0b0d" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>Муравейник</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <header id="topbar">
+      <div class="brand">
+        <span class="logo">🐜</span>
+        <span class="brand-t">МУРАВЕЙНИК</span>
+      </div>
+      <div class="top-actions">
+        <button id="btn-home" title="К центру гнезда">🏠</button>
+        <button id="btn-layers" title="Слои">🗂</button>
+        <button id="btn-god" title="Режим бога">✨</button>
+        <button id="btn-speed" title="Скорость">1×</button>
+        <button id="btn-pause" title="Пауза (пробел)">⏸</button>
+      </div>
+    </header>
+
+    <div id="hud-left"></div>
+    <div id="event-log"></div>
+    <div id="toolbar"></div>
+
+    <aside id="side-panel" class="open">
+      <div class="panel-head">
+        <b>Слои</b>
+        <button id="btn-close-panel" class="x">✕</button>
+      </div>
+      <button class="layer-btn" data-field="pheromones">🌿 Феромоны</button>
+      <button class="layer-btn" data-field="dig">⛏ Приказы копать</button>
+      <button class="layer-btn" data-field="labels">🏷 Имена героев</button>
+      <div class="panel-sep"></div>
+      <div class="panel-hint">
+        <b>Управление</b><br />
+        ЛКМ — инструмент<br />
+        ПКМ / Shift — двигать карту<br />
+        Колесо / щипок — зум<br />
+        1–6 — инструменты, пробел — пауза
+      </div>
+      <div class="panel-sep"></div>
+      <button id="btn-reset" class="layer-btn danger">🧨 Новый муравейник</button>
+    </aside>
+
+    <aside id="god-panel"></aside>
+
+    <div id="toast"></div>
+    <div id="tooltip"></div>
+    <div id="fps"></div>
+    <div id="build-menu" class="build-menu"></div>
+
+    <script type="module" src="/src/main.ts"></script>
+    <script>
+      if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+        window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+      }
+    </script>
+  </body>
+</html>

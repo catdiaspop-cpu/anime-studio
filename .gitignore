@@ -1,0 +1,12 @@
+node_modules
+dist
+dist-ipa
+dist-intermediate
+out
+build
+*.ppm
+*.png.tmp
+.DS_Store
+ios/build
+ios/AntNest.xcodeproj
+ios/AntNest/www/index.html
