@@ -53,9 +53,14 @@ window.requestAnimationFrame = (cb) => {
 
 setTimeout(() => {
   const canvas = window.document.getElementById('game');
+  const hud = window.document.getElementById('hud-left');
+  const hudText = (hud && hud.textContent) || '';
   console.log('--- frames scheduled:', frames);
   console.log('--- canvas size:', canvas.width, 'x', canvas.height);
+  console.log('--- hud rendered:', hudText.trim().length > 0, JSON.stringify(hudText.slice(0, 60)));
   console.log('--- errors:', errors.length);
   for (const e of errors.slice(0, 6)) console.log(e.split('\n').slice(0, 6).join('\n'));
-  process.exit(0);
+  const ok = errors.length === 0 && frames > 0 && hudText.trim().length > 0;
+  console.log(ok ? 'SMOKE OK' : 'SMOKE FAIL');
+  process.exit(ok ? 0 : 1);
 }, 6000);
