@@ -43,7 +43,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         }
 
         let metalView = MTKView(frame: view.bounds, device: device)
-        metalView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        metalView.autoresizingMask = UIView.AutoresizingMask([.flexibleWidth, .flexibleHeight])
         metalView.clearColor = MTLClearColor(red: 0.55, green: 0.75, blue: 0.95, alpha: 1.0)
         metalView.preferredFramesPerSecond = 60
 
@@ -59,7 +59,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
 
         // HUD
         hudView = HUDView(frame: view.bounds)
-        hudView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        hudView.autoresizingMask = UIView.AutoresizingMask([.flexibleWidth, .flexibleHeight])
         view.addSubview(hudView)
 
         // Joystick visuals
@@ -334,7 +334,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         } else if let game = renderer?.game {
             let panel = AdminPanelView(game: game)
             panel.frame = view.bounds
-            panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            panel.autoresizingMask = UIView.AutoresizingMask([.flexibleWidth, .flexibleHeight])
             view.addSubview(panel)
             adminPanel = panel
         }
@@ -347,7 +347,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         } else if let game = renderer?.game {
             let panel = AbilityConstructorView(game: game)
             panel.frame = view.bounds
-            panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            panel.autoresizingMask = UIView.AutoresizingMask([.flexibleWidth, .flexibleHeight])
             panel.onSaved = { [weak self] in
                 self?.refreshAbilities()
             }

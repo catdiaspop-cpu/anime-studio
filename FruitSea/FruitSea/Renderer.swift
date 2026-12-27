@@ -93,6 +93,12 @@ final class Renderer: NSObject, MTKViewDelegate {
     private let vertexCount: Int
     private let uniformBuffer: MTLBuffer
     private var depthTexture: MTLTexture?
+    private let depthStencilState: MTLDepthStencilState
+    let game = Game()
+    let input = InputState()
+    private var dynamicBuffer: MTLBuffer
+    private var dynamicCapacity = 120000
+    private var lastTimestamp: Double = 0
 
     private var yaw: Float = 0.7
     private var pitch: Float = 0.42
@@ -136,9 +142,12 @@ final class Renderer: NSObject, MTKViewDelegate {
         pipelineDescriptor.vertexDescriptor = vertexDescriptor
         pipelineDescriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
         pipelineDescriptor.depthAttachmentPixelFormat = .depth32Float
-        pipelineDescriptor.depthWriteEnabled = true
-        pipelineDescriptor.depthCompareFunction = .less
         self.pipelineState = try! device.makeRenderPipelineState(descriptor: pipelineDescriptor)
+
+        let depthStencilDescriptor = MTLDepthStencilDescriptor()
+        depthStencilDescriptor.depthCompareFunction = .less
+        depthStencilDescriptor.depthWriteEnabled = true
+        self.depthStencilState = device.makeDepthStencilState(descriptor: depthStencilDescriptor)!
 
         let vertices = MeshBuilder.build()
         self.vertexCount = vertices.count
@@ -151,10 +160,14 @@ final class Renderer: NSObject, MTKViewDelegate {
             length: 36 * MemoryLayout<Float>.size,
             options: [.storageModeShared]
         )!
+        self.dynamicBuffer = device.makeBuffer(
+            length: 120000 * MemoryLayout<Vertex>.stride,
+            options: [.storageModeShared]
+        )!
         super.init()
     }
 
-    func mtkView(_ view: MTKView, drawableSizeChanged size: CGSize) {
+    @MainActor func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
         let descriptor = MTLTextureDescriptor()
         descriptor.textureType = .type2D
         descriptor.pixelFormat = .depth32Float
@@ -165,12 +178,39 @@ final class Renderer: NSObject, MTKViewDelegate {
         depthTexture = device.makeTexture(descriptor: descriptor)
     }
 
-    func draw(in view: MTKView) {
+    @MainActor func draw(in view: MTKView) {
         guard let drawable = view.currentDrawable, let depthTexture else { return }
+        // Game update for this frame
+        let now = Date().timeIntervalSince1970
+        let dt: Float = lastTimestamp == 0 ? 0.016 : Float(min(max(now - lastTimestamp, 0), 0.05))
+        lastTimestamp = now
+        game.update(dt: dt, input: input)
+
+        var dynamicVertices: [Vertex] = []
+        dynamicVertices.reserveCapacity(8192)
+        game.buildDynamicVertices(into: &dynamicVertices)
+        if dynamicVertices.count > dynamicCapacity {
+            dynamicCapacity = max(dynamicVertices.count, dynamicCapacity * 2)
+            dynamicBuffer = device.makeBuffer(
+                length: dynamicCapacity * MemoryLayout<Vertex>.stride,
+                options: [.storageModeShared]
+            )!
+        }
+        if !dynamicVertices.isEmpty {
+            dynamicVertices.withUnsafeBytes { source in
+                if let baseAddress = source.baseAddress {
+                    dynamicBuffer.contents().copyMemory(
+                        from: baseAddress,
+                        byteCount: dynamicVertices.count * MemoryLayout<Vertex>.stride
+                    )
+                }
+            }
+        }
+
         let aspect = Float(view.drawableSize.width) / max(1, Float(view.drawableSize.height))
         let projection = Mat4.perspective(fovy: 1.0, aspect: aspect, near: 0.1, far: 500)
-        let eye = cameraEye()
-        let viewMatrix = Mat4.lookAt(eye: eye, center: target, up: SIMD3<Float>(0, 1, 0))
+        let eye = game.cameraEye()
+        let viewMatrix = Mat4.lookAt(eye: eye, center: game.cameraTarget(), up: SIMD3<Float>(0, 1, 0))
         let mvp = Mat4.multiply(projection, viewMatrix)
 
         var uniforms = [Float](repeating: 0, count: 36)
@@ -199,6 +239,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         if let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: descriptor) {
             encoder.setCullMode(.none)
             encoder.setRenderPipelineState(pipelineState)
+            encoder.setDepthStencilState(depthStencilState)
             encoder.setVertexBuffer(vertexBuffer, offset: 0, index: 0)
             encoder.setVertexBuffer(uniformBuffer, offset: 0, index: 1)
             encoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 1)
@@ -233,7 +274,7 @@ enum MeshBuilder {
         buildWater(into: &vertices)
         buildTerrain(into: &vertices)
         buildScenery(into: &vertices)
-        buildHero(into: &vertices)
+        buildIsland2Scenery(into: &vertices)
         return vertices
     }
 
@@ -242,13 +283,23 @@ enum MeshBuilder {
         return t * t * (3 - 2 * t)
     }
 
-    static func heightAt(x: Float, z: Float) -> Float {
-        let r = sqrt(x * x + z * z)
-        var h = 7.0 * exp(-(r * r) / 800)
+    static func islandHeight(x: Float, z: Float, centerX: Float, centerZ: Float,
+                             peak: Float, sigma: Float, fallStart: Float, fallEnd: Float) -> Float {
+        let dx = x - centerX
+        let dz = z - centerZ
+        let r = sqrt(dx * dx + dz * dz)
+        var h = peak * exp(-(r * r) / (2 * sigma * sigma))
         h += 0.5 * sin(x * 0.33) * cos(z * 0.29)
-        let fall = smoothstep(24, 42, r)
-        h = h * (1 - fall) + (-1.8) * fall
-        return h
+        let fall = smoothstep(fallStart, fallEnd, r)
+        return h * (1 - fall) + (-1.8) * fall
+    }
+
+    static func heightAt(x: Float, z: Float) -> Float {
+        let h1 = islandHeight(x: x, z: z, centerX: 0, centerZ: 0,
+                              peak: 7, sigma: 20, fallStart: 24, fallEnd: 42)
+        let h2 = islandHeight(x: x, z: z, centerX: 150, centerZ: -70,
+                              peak: 9, sigma: 15, fallStart: 18, fallEnd: 32)
+        return max(h1, h2)
     }
 
     static func terrainColor(height: Float, slope: Float) -> SIMD3<Float> {
@@ -408,12 +459,16 @@ enum MeshBuilder {
     }
 
     static func buildTerrain(into vertices: inout [Vertex]) {
-        let cells = 56
-        let extent: Float = 96
-        let step = extent / Float(cells)
+        let minX: Float = -56
+        let maxX: Float = 196
+        let minZ: Float = -118
+        let maxZ: Float = 56
+        let step: Float = 2.6
+        let cellsX = Int((maxX - minX) / step)
+        let cellsZ = Int((maxZ - minZ) / step)
         func vertex(_ i: Int, _ j: Int) -> Vertex {
-            let x = -extent * 0.5 + Float(i) * step
-            let z = -extent * 0.5 + Float(j) * step
+            let x = minX + Float(i) * step
+            let z = minZ + Float(j) * step
             let y = heightAt(x: x, z: z)
             let e: Float = 0.6
             let dhdx = (heightAt(x: x + e, z: z) - heightAt(x: x - e, z: z)) / (2 * e)
@@ -426,8 +481,8 @@ enum MeshBuilder {
                 color: terrainColor(height: y, slope: slope)
             )
         }
-        for j in 0..<cells {
-            for i in 0..<cells {
+        for j in 0..<cellsZ {
+            for i in 0..<cellsX {
                 let a = vertex(i, j)
                 let b = vertex(i + 1, j)
                 let c = vertex(i + 1, j + 1)
@@ -436,7 +491,6 @@ enum MeshBuilder {
             }
         }
     }
-
     static func buildScenery(into vertices: inout [Vertex]) {
         house(atX: -9, z: 5, rotY: 0.25,
               wallColor: SIMD3<Float>(0.92, 0.88, 0.78),
@@ -567,32 +621,38 @@ enum MeshBuilder {
                      into: &vertices)
     }
 
-    static func buildHero(into vertices: inout [Vertex]) {
-        let x: Float = 5
-        let z: Float = 9
-        let ground = heightAt(x: x, z: z)
-        func part(_ lx: Float, _ ly: Float, _ lz: Float,
-                  _ sx: Float, _ sy: Float, _ sz: Float,
-                  _ color: SIMD3<Float>) {
-            addBox(center: SIMD3<Float>(x + lx, ground + ly, z + lz),
-                   size: SIMD3<Float>(sx, sy, sz),
-                   color: color,
-                   into: &vertices)
+    static func buildIsland2Scenery(into vertices: inout [Vertex]) {
+        house(atX: 143, z: -63, rotY: 0.5,
+              wallColor: SIMD3<Float>(0.78, 0.85, 0.90),
+              roofColor: SIMD3<Float>(0.25, 0.55, 0.45),
+              into: &vertices)
+        house(atX: 156, z: -76, rotY: -0.3,
+              wallColor: SIMD3<Float>(0.88, 0.80, 0.66),
+              roofColor: SIMD3<Float>(0.60, 0.25, 0.35),
+              into: &vertices)
+
+        let tx: Float = 159
+        let tz: Float = -79
+        let towerGround = heightAt(x: tx, z: tz) - 0.3
+        addBox(center: SIMD3<Float>(tx, towerGround + 5, tz),
+               size: SIMD3<Float>(3.4, 10, 3.4),
+               color: SIMD3<Float>(0.58, 0.52, 0.55),
+               rotY: -0.2,
+               into: &vertices)
+        addCone(base: SIMD3<Float>(tx, towerGround + 10, tz),
+                radius: 3.0, height: 2.6,
+                color: SIMD3<Float>(0.35, 0.22, 0.45),
+                segments: 4, rotY: -0.2,
+                into: &vertices)
+
+        let treeSpots: [(Float, Float)] = [(138, -72), (155, -60), (166, -68), (145, -82), (160, -84)]
+        for (x, z) in treeSpots {
+            tree(atX: x, z: z, into: &vertices)
         }
-        let pants = SIMD3<Float>(0.20, 0.24, 0.42)
-        let shirt = SIMD3<Float>(0.80, 0.24, 0.18)
-        let skin = SIMD3<Float>(0.96, 0.76, 0.58)
-        part(-0.18, 0.28, 0, 0.30, 0.56, 0.34, pants)
-        part(0.18, 0.28, 0, 0.30, 0.56, 0.34, pants)
-        part(0, 0.98, 0, 0.74, 0.86, 0.40, shirt)
-        part(-0.52, 0.95, 0, 0.26, 0.82, 0.32, shirt)
-        part(0.52, 0.95, 0, 0.26, 0.82, 0.32, shirt)
-        part(0, 1.68, 0, 0.52, 0.52, 0.52, skin)
-        part(0, 2.02, 0, 0.56, 0.18, 0.56, SIMD3<Float>(0.30, 0.20, 0.12))
-        part(0.68, 1.15, 0.1, 0.09, 1.1, 0.18, SIMD3<Float>(0.78, 0.80, 0.84))
-    }
-}
-tAt(x: x, z: z)
+
+        let rockSpots: [(Float, Float, Float)] = [(140, -80, 1.3), (164, -62, 1.0), (150, -70, 0.8)]
+        for (x, z, s) in rockSpots {
+            let g = heightAt(x: x, z: z)
             addEllipsoid(center: SIMD3<Float>(x, g + s * 0.3, z),
                          radii: SIMD3<Float>(s, s * 0.65, s * 0.85),
                          color: SIMD3<Float>(0.50, 0.48, 0.52),
