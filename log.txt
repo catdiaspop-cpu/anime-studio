@@ -1,0 +1,185 @@
+CompileSwift normal arm64 (in target 'FruitSea' from project 'FruitSea')
+    cd /Users/runner/work/anime-studio/anime-studio/FruitSea
+    
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:595:1: error: expressions are not allowed at the top level
+** BUILD FAILED **
+tAt(x: x, z: z)
+^
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:596:13: error: expressions are not allowed at the top level
+            addEllipsoid(center: SIMD3<Float>(x, g + s * 0.3, z),
+The following build commands failed:
+            ^
+	CompileSwift normal arm64 (in target 'FruitSea' from project 'FruitSea')
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:600:9: error: extraneous '}' at top level
+	SwiftCompile normal arm64 Compiling\ AbilityConstructorView.swift,\ AdminPanelView.swift,\ AppDelegate.swift,\ Game.swift,\ GameViewController.swift,\ HUDView.swift,\ Input.swift,\ Parts.swift,\ Renderer.swift /Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/AbilityConstructorView.swift /Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/AdminPanelView.swift /Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/AppDelegate.swift /Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Game.swift /Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift /Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/HUDView.swift /Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Input.swift /Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Parts.swift /Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift (in target 'FruitSea' from project 'FruitSea')
+        }
+	Building project FruitSea with scheme FruitSea and configuration Release
+        ^
+(3 failures)
+        
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:604:9: error: expressions are not allowed at the top level
+        addBox(center: SIMD3<Float>(147, crateGround + 0.5, -66),
+        ^
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:606:9: error: expressions are not allowed at the top level
+        addBox(center: SIMD3<Float>(148.1, crateGround + 0.4, -65.4),
+        ^
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:608:5: error: extraneous '}' at top level
+    }
+    ^
+    
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:610:12: error: static methods may only be declared on a type
+    static func buildHero(into vertices: inout [Vertex]) {
+    ~~~~~~~^
+    
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:634:1: error: extraneous '}' at top level
+}
+^
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:119:62: error: value of type 'Renderer' has no member 'game'
+            guard let self = self, let game = self.renderer?.game else { return }
+                                              ~~~~~~~~~~~~~~ ^~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:172:19: error: value of type 'Renderer' has no member 'input'
+        renderer?.input.stickX = 0
+        ~~~~~~~~~ ^~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:173:19: error: value of type 'Renderer' has no member 'input'
+        renderer?.input.stickY = 0
+        ~~~~~~~~~ ^~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:200:19: error: value of type 'Renderer' has no member 'input'
+        renderer?.input.stickX = Float(dx / joyRadius)
+        ~~~~~~~~~ ^~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:201:19: error: value of type 'Renderer' has no member 'input'
+        renderer?.input.stickY = Float(dy / joyRadius)
+        ~~~~~~~~~ ^~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:220:19: error: value of type 'Renderer' has no member 'input'
+        renderer?.input.cameraDX += Float(translation.x)
+        ~~~~~~~~~ ^~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:221:19: error: value of type 'Renderer' has no member 'input'
+        renderer?.input.cameraDY += Float(translation.y)
+        ~~~~~~~~~ ^~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:258:19: error: value of type 'Renderer' has no member 'input'
+        renderer?.input.attackQueued = true
+        ~~~~~~~~~ ^~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:262:19: error: value of type 'Renderer' has no member 'input'
+        renderer?.input.jumpQueued = true
+        ~~~~~~~~~ ^~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:266:19: error: value of type 'Renderer' has no member 'game'
+        renderer?.game.tryDash()
+        ~~~~~~~~~ ^~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:276:36: error: value of type 'Renderer' has no member 'game'
+        guard let game = renderer?.game, abilityChoices.indices.contains(abilityIndex) else { return }
+                         ~~~~~~~~~ ^~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:293:33: error: value of type 'Renderer' has no member 'game'
+        if let game = renderer?.game {
+                      ~~~~~~~~~ ^~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:302:38: error: value of type 'Renderer' has no member 'game'
+        lastCustomsCount = renderer?.game.customs.count ?? 0
+                           ~~~~~~~~~ ^~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:320:37: error: value of type 'Renderer' has no member 'game'
+            if let game = renderer?.game, game.customs.indices.contains(i) {
+                          ~~~~~~~~~ ^~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:334:40: error: value of type 'Renderer' has no member 'game'
+        } else if let game = renderer?.game {
+                             ~~~~~~~~~ ^~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:337:40: error: reference to member 'flexibleWidth' cannot be resolved without a contextual type
+            panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                                       ^
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:337:56: error: reference to member 'flexibleHeight' cannot be resolved without a contextual type
+            panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                                                       ^
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:347:40: error: value of type 'Renderer' has no member 'game'
+        } else if let game = renderer?.game {
+                             ~~~~~~~~~ ^~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:350:40: error: reference to member 'flexibleWidth' cannot be resolved without a contextual type
+            panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                                       ^
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift:350:56: error: reference to member 'flexibleHeight' cannot be resolved without a contextual type
+            panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                                                       ^
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:157:10: error: instance method 'mtkView(_:drawableSizeChanged:)' has different argument labels from those required by protocol 'MTKViewDelegate' ('mtkView(_:drawableSizeWillChange:)')
+    func mtkView(_ view: MTKView, drawableSizeChanged size: CGSize) {
+         ^                        ~~~~~~~~~~~~~~~~~~~
+                                  drawableSizeWillChange
+MetalKit.MTKViewDelegate.mtkView:2:17: note: requirement 'mtkView(_:drawableSizeWillChange:)' declared here
+@MainActor func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize)}
+                ^
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:595:1: error: cannot find 'tAt' in scope
+tAt(x: x, z: z)
+^~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:595:8: error: cannot find 'x' in scope
+tAt(x: x, z: z)
+       ^
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:595:14: error: cannot find 'z' in scope
+tAt(x: x, z: z)
+             ^
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:596:13: error: cannot find 'addEllipsoid' in scope
+            addEllipsoid(center: SIMD3<Float>(x, g + s * 0.3, z),
+            ^~~~~~~~~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:596:47: error: cannot find 'x' in scope
+            addEllipsoid(center: SIMD3<Float>(x, g + s * 0.3, z),
+                                              ^
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:596:50: error: cannot find 'g' in scope
+            addEllipsoid(center: SIMD3<Float>(x, g + s * 0.3, z),
+                                                 ^
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:596:54: error: cannot find 's' in scope
+            addEllipsoid(center: SIMD3<Float>(x, g + s * 0.3, z),
+                                                     ^
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:596:63: error: cannot find 'z' in scope
+            addEllipsoid(center: SIMD3<Float>(x, g + s * 0.3, z),
+                                                              ^
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:597:46: error: cannot find 's' in scope
+                         radii: SIMD3<Float>(s, s * 0.65, s * 0.85),
+                                             ^
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:597:49: error: cannot find 's' in scope
+                         radii: SIMD3<Float>(s, s * 0.65, s * 0.85),
+                                                ^
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:597:59: error: cannot find 's' in scope
+                         radii: SIMD3<Float>(s, s * 0.65, s * 0.85),
+                                                          ^
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:599:33: error: cannot find 'vertices' in scope
+                         into: &vertices)
+                                ^~~~~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:603:27: error: cannot find 'heightAt' in scope
+        let crateGround = heightAt(x: 147, z: -66)
+                          ^~~~~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:604:9: error: cannot find 'addBox' in scope
+        addBox(center: SIMD3<Float>(147, crateGround + 0.5, -66),
+        ^~~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:605:76: error: cannot find 'vertices' in scope
+               size: SIMD3<Float>(1, 1, 1), color: wood, rotY: 0.7, into: &vertices)
+                                                                           ^~~~~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:606:9: error: cannot find 'addBox' in scope
+        addBox(center: SIMD3<Float>(148.1, crateGround + 0.4, -65.4),
+        ^~~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:607:83: error: cannot find 'vertices' in scope
+               size: SIMD3<Float>(0.8, 0.8, 0.8), color: wood, rotY: -0.3, into: &vertices)
+                                                                                  ^~~~~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:139:28: error: value of type 'MTLRenderPipelineDescriptor' has no member 'depthWriteEnabled'
+        pipelineDescriptor.depthWriteEnabled = true
+        ~~~~~~~~~~~~~~~~~~ ^~~~~~~~~~~~~~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:140:28: error: value of type 'MTLRenderPipelineDescriptor' has no member 'depthCompareFunction'
+        pipelineDescriptor.depthCompareFunction = .less
+        ~~~~~~~~~~~~~~~~~~ ^~~~~~~~~~~~~~~~~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:140:52: error: cannot infer contextual base in reference to member 'less'
+        pipelineDescriptor.depthCompareFunction = .less
+                                                  ~^~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:206:17: error: cannot find 'dynamicVertices' in scope
+            if !dynamicVertices.isEmpty {
+                ^~~~~~~~~~~~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:207:41: error: cannot find 'dynamicBuffer' in scope
+                encoder.setVertexBuffer(dynamicBuffer, offset: 0, index: 0)
+                                        ^~~~~~~~~~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:208:86: error: cannot find 'dynamicVertices' in scope
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: dynamicVertices.count)
+                                                                                     ^~~~~~~~~~~~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:613:22: error: cannot find 'heightAt' in scope
+        let ground = heightAt(x: x, z: z)
+                     ^~~~~~~~
+/Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift:617:13: error: cannot find 'addBox' in scope
+            addBox(center: SIMD3<Float>(x + lx, ground + ly, z + lz),
+            ^~~~~~
+Failed frontend command:
+/Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-frontend -frontend -c /Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/AbilityConstructorView.swift /Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/AdminPanelView.swift /Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/AppDelegate.swift /Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Game.swift /Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/GameViewController.swift /Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/HUDView.swift /Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Input.swift /Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Parts.swift /Users/runner/work/anime-studio/anime-studio/FruitSea/FruitSea/Renderer.swift -supplementary-output-file-map /Users/runner/work/anime-studio/anime-studio/FruitSea/build/Build/Intermediates.noindex/FruitSea.build/Release-iphoneos/FruitSea.build/Objects-normal
+SwiftDriver\ Compilation FruitSea normal arm64 com.apple.xcode.tools.swift.compiler (in target 'FruitSea' from project 'FruitSea')
+    cd /Users/runner/work/anime-studio/anime-studio/FruitSea
+    builtin-Swift-Compilation -- /Applications/Xcode_16.4.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name FruitSea -O -whole-module-optimization -enforce-exclusivity\=checked @/Users/runner/work/anime-studio/anime-studio/FruitSea/build/Build/Intermediates.noindex/FruitSea.build/Release-iphoneos/FruitSea.build/Objects-normal/arm64/FruitSea.SwiftFileList -enable-bare-slash-regex -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_16.4.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.5.sdk -target arm64-apple-ios16.0 -g -module-cache-path /Users/runner/work/anime-studio/anime-studio/FruitSea/build/ModuleCache.noindex -Xfrontend -serialize-debugging-options -swift-version 5 -I /Users/runner/work/anime-studio/anime-studio/FruitSea/build/Build/Products/Release-iphoneos -F /Users/runner/work/anime-studio/anime-studio/FruitSea/build/Build/Products/Release-iphoneos -c -num-threads 3 -Xcc -ivfsstatcache -Xcc /Users/runner/work/an
+note: Disabling previews because SWIFT_VERSION is set and SWIFT_OPTIMIZATION_LEVEL=-O, expected -Onone (in target 'FruitSea' from project 'FruitSea')
+Error: Process completed with exit code 65.
