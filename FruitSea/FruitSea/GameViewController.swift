@@ -20,6 +20,8 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
     private var dashButton: UIButton!
     private var adminButton: UIButton!
     private var constructButton: UIButton!
+    private var aimButton: UIButton!
+    private var crosshairLabel: UILabel!
     private let abilityNameLabel = UILabel()
 
     private var adminPanel: AdminPanelView?
@@ -29,6 +31,9 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         case fire
         case anchor
         case spear
+        case rain
+        case wave
+        case burst
         case custom(Int)
     }
     private var abilityChoices: [AbilityChoice] = [.fire, .anchor, .spear]
@@ -98,6 +103,19 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         dashButton.addTarget(self, action: #selector(pressDash), for: .touchUpInside)
         view.addSubview(dashButton)
 
+        aimButton = makeRoundButton(title: "🎯", size: 54)
+        aimButton.addTarget(self, action: #selector(toggleAim), for: .touchUpInside)
+        view.addSubview(aimButton)
+
+        crosshairLabel = UILabel()
+        crosshairLabel.text = "+"
+        crosshairLabel.font = UIFont.boldSystemFont(ofSize: 34)
+        crosshairLabel.textColor = UIColor.white.withAlphaComponent(0.85)
+        crosshairLabel.textAlignment = .center
+        crosshairLabel.isHidden = true
+        crosshairLabel.isUserInteractionEnabled = false
+        view.addSubview(crosshairLabel)
+
         abilityNameLabel.textColor = .white
         abilityNameLabel.font = UIFont.boldSystemFont(ofSize: 12)
         abilityNameLabel.textAlignment = .right
@@ -124,6 +142,10 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
                 quest: game.questDescription(),
                 hurt: min(1, game.hurtFlash * 3)
             )
+            self.aimButton.backgroundColor = game.aimMode ? UIColor(red: 0.2, green: 0.7, blue: 0.9, alpha: 0.55) : UIColor(white: 1, alpha: 0.16)
+            self.crosshairLabel.isHidden = !game.aimMode
+            self.abilityButton.alpha = game.castCooldown > 0 ? 0.55 : 1
+            self.dashButton.alpha = game.dashCooldown > 0 ? 0.55 : 1
             if game.customs.count != self.lastCustomsCount {
                 self.lastCustomsCount = game.customs.count
                 self.refreshAbilities()
@@ -142,6 +164,8 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         cycleButton.center = CGPoint(x: w - 64, y: h - 272)
         jumpButton.center = CGPoint(x: w - 148, y: h - 76)
         dashButton.center = CGPoint(x: w - 148, y: h - 164)
+        aimButton.center = CGPoint(x: w - 148, y: h - 252)
+        crosshairLabel.frame = CGRect(x: w / 2 - 20, y: h / 2 - 55, width: 40, height: 40)
         abilityNameLabel.frame = CGRect(x: w - 220, y: h - 306, width: 150, height: 18)
 
         adminButton.frame = CGRect(x: w - 118, y: safeTop + 10, width: 104, height: 34)
@@ -281,6 +305,12 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
             game.castAnchorDefault()
         case .spear:
             game.castSpearDefault()
+        case .rain:
+            game.castRainDefault()
+        case .wave:
+            game.castWaveDefault()
+        case .burst:
+            game.castBurstDefault()
         case .custom(let i):
             if game.customs.indices.contains(i) {
                 game.castCustom(game.customs[i])
@@ -289,7 +319,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     private func refreshAbilities() {
-        var choices: [AbilityChoice] = [.fire, .anchor, .spear]
+        var choices: [AbilityChoice] = [.fire, .anchor, .spear, .rain, .wave, .burst]
         if let game = renderer?.game {
             for i in game.customs.indices {
                 choices.append(.custom(i))
@@ -315,6 +345,15 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         case .spear:
             abilityButton.setTitle("🚀", for: .normal)
             abilityNameLabel.text = "Копьё-ракета"
+        case .rain:
+            abilityButton.setTitle("🌧️", for: .normal)
+            abilityNameLabel.text = "Дождь снарядов"
+        case .wave:
+            abilityButton.setTitle("🌊", for: .normal)
+            abilityNameLabel.text = "Наземная волна"
+        case .burst:
+            abilityButton.setTitle("💥", for: .normal)
+            abilityNameLabel.text = "Рывок + лечение"
         case .custom(let i):
             abilityButton.setTitle("✨", for: .normal)
             if let game = renderer?.game, game.customs.indices.contains(i) {
@@ -323,6 +362,10 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
                 abilityNameLabel.text = "Своя сила"
             }
         }
+    }
+
+    @objc private func toggleAim() {
+        renderer?.game.toggleAimMode()
     }
 
     // MARK: Panels

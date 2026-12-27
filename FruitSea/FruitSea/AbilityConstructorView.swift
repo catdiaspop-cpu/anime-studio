@@ -10,7 +10,7 @@ final class AbilityConstructorView: UIView {
     private let scroll = UIScrollView()
     private let nameField = UITextField()
     private let elementSeg = UISegmentedControl(items: ["🔥 Огонь", "❄️ Лёд", "⚡ Молния", "🌑 Тьма"])
-    private let kindSeg = UISegmentedControl(items: ["Снаряд", "⚓ Якорь", "🚀 Копьё"])
+    private let kindSeg = UISegmentedControl(items: ["Снаряд", "⚓Якорь", "🚀Копьё", "🌧️Дождь", "🌊Волна", "💥Рывок"])
     private let hintLabel = UILabel()
     private let costLabel = UILabel()
     private var saveButton: UIButton!
@@ -23,7 +23,11 @@ final class AbilityConstructorView: UIView {
     private var sizeValue: UILabel!
     private var countSlider: UISlider!
     private var countValue: UILabel!
-    private var homingSwitch: UISwitch!
+    private var pierceSlider: UISlider!
+    private var pierceValue: UILabel!
+    private var homingSlider: UISlider!
+    private var homingValue: UILabel!
+    private var splitSwitch: UISwitch!
 
     init(game: Game) {
         self.game = game
@@ -78,6 +82,7 @@ final class AbilityConstructorView: UIView {
 
         addLabel("Элемент", y: &y, in: content)
         elementSeg.selectedSegmentIndex = 0
+        elementSeg.apportionsSegmentWidthsByContent = true
         elementSeg.frame = CGRect(x: 16, y: y, width: 308, height: 34)
         elementSeg.addAction(UIAction { [weak self] _ in self?.updateCost() }, for: .valueChanged)
         content.addSubview(elementSeg)
@@ -85,6 +90,7 @@ final class AbilityConstructorView: UIView {
 
         addLabel("Тип способности", y: &y, in: content)
         kindSeg.selectedSegmentIndex = 0
+        kindSeg.apportionsSegmentWidthsByContent = true
         kindSeg.frame = CGRect(x: 16, y: y, width: 308, height: 34)
         kindSeg.addAction(UIAction { [weak self] _ in
             self?.updateHint()
@@ -117,16 +123,24 @@ final class AbilityConstructorView: UIView {
             format: { "\(Int($0.rounded()))" }
         )
 
-        let homingLabel = UILabel()
-        homingLabel.text = "Самонаведение (только снаряд)"
-        homingLabel.textColor = .white
-        homingLabel.font = UIFont.systemFont(ofSize: 14)
-        homingLabel.frame = CGRect(x: 16, y: y + 4, width: 260, height: 24)
-        content.addSubview(homingLabel)
-        homingSwitch = UISwitch()
-        homingSwitch.frame = CGRect(x: 276, y: y, width: 52, height: 32)
-        homingSwitch.addAction(UIAction { [weak self] _ in self?.updateCost() }, for: .valueChanged)
-        content.addSubview(homingSwitch)
+        (pierceSlider, pierceValue) = addSliderRow(
+            title: "Пробитие (сквозь врагов)", minV: 0, maxV: 3, value: 0, y: &y, in: content,
+            format: { "\(Int($0.rounded()))" }
+        )
+        (homingSlider, homingValue) = addSliderRow(
+            title: "Самонаведение, %", minV: 0, maxV: 100, value: 0, y: &y, in: content,
+            format: { "\(Int($0))%" }
+        )
+        let splitLabel = UILabel()
+        splitLabel.text = "Раскалывается при попадании"
+        splitLabel.textColor = .white
+        splitLabel.font = UIFont.systemFont(ofSize: 14)
+        splitLabel.frame = CGRect(x: 16, y: y + 4, width: 260, height: 24)
+        content.addSubview(splitLabel)
+        splitSwitch = UISwitch()
+        splitSwitch.frame = CGRect(x: 276, y: y, width: 52, height: 32)
+        splitSwitch.addAction(UIAction { [weak self] _ in self?.updateCost() }, for: .valueChanged)
+        content.addSubview(splitSwitch)
         y += 42
 
         costLabel.font = UIFont.boldSystemFont(ofSize: 14)
@@ -241,11 +255,16 @@ final class AbilityConstructorView: UIView {
             hintLabel.text = "⚓ Якорь: летит вперёд и тянет тебя к точке попадания. Заберись на крышу или притянись к врагу!"
         case 2:
             hintLabel.text = "🚀 Копьё: садишься верхом и рулишь стиком. В конце — взрыв! Стиком влево-вправо — повороты."
+        case 3:
+            hintLabel.text = "🌧️ Дождь: снаряды падают с неба на точку прицела. Количество удваивается!"
+        case 4:
+            hintLabel.text = "🌊 Волна: идёт по земле и сшибает всех на пути. Через воду не проходит — держит землю."
+        case 5:
+            hintLabel.text = "💥 Рывок: резкий бросок вперёд + лечение на половину урона. Урон слайдером = сила лечения."
         default:
-            hintLabel.text = "Снаряд: летит прямо (или веером) и бьёт врагов. Количество — сколько снарядов за раз."
+            hintLabel.text = "Снаряд: летит прямо или веером. Пробитие — сквозь нескольких врагов, раскалывание — делится при ударе."
         }
     }
-
     func buildDef() -> AbilityDef {
         var def = AbilityDef()
         let rawName = nameField.text ?? ""
@@ -257,21 +276,29 @@ final class AbilityConstructorView: UIView {
         def.speed = speedSlider.value
         def.size = sizeSlider.value
         def.count = Int(countSlider.value.rounded())
-        def.homing = homingSwitch.isOn
+        def.homing = homingSlider.value > 5
+        def.homingStrength = homingSlider.value / 100
+        def.pierce = Int(pierceSlider.value.rounded())
+        def.split = splitSwitch.isOn
         return def
     }
 
     private func updateCost() {
         guard let damageSlider = damageSlider, let countSlider = countSlider,
-              let sizeSlider = sizeSlider, let homingSwitch = homingSwitch else { return }
+              let sizeSlider = sizeSlider, let homingSlider = homingSlider,
+              let pierceSlider = pierceSlider, let splitSwitch = splitSwitch else { return }
         let damage = Int(damageSlider.value)
         let count = Int(countSlider.value.rounded())
         let size = Int(sizeSlider.value * 10)
+        let pierce = Int(pierceSlider.value.rounded())
         let kind = max(0, kindSeg.selectedSegmentIndex)
-        var cost = damage + count * 8 + size
-        if homingSwitch.isOn { cost += 15 }
+        var cost = damage + count * 8 + size + pierce * 12 + Int(homingSlider.value / 100 * 20)
+        if splitSwitch.isOn { cost += 15 }
         if kind == 2 { cost += 20 }
         if kind == 1 { cost += 10 }
+        if kind == 3 { cost += 15 }
+        if kind == 4 { cost += 10 }
+        if kind == 5 { cost += 5 }
         costLabel.text = "Цена силы: \(cost) / 120" + (cost > 120 ? "  ⚠️ Слишком мощно!" : "")
         costLabel.textColor = cost <= 120 ? UIColor.systemGreen : UIColor.systemRed
         saveButton?.isEnabled = cost <= 120

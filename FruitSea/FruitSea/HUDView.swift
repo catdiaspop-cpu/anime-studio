@@ -8,6 +8,7 @@ final class HUDView: UIView {
     private let hpBar = UIProgressView(progressViewStyle: .bar)
     private let xpBar = UIProgressView(progressViewStyle: .bar)
     private let hurtView = UIView()
+    private let panelView = UIView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -23,6 +24,10 @@ final class HUDView: UIView {
         hurtView.backgroundColor = UIColor(red: 0.8, green: 0, blue: 0, alpha: 0)
         hurtView.isUserInteractionEnabled = false
         addSubview(hurtView)
+        panelView.backgroundColor = UIColor.black.withAlphaComponent(0.28)
+        panelView.layer.cornerRadius = 12
+        panelView.isUserInteractionEnabled = false
+        addSubview(panelView)
 
         for label in [levelLabel, moneyLabel, gemsLabel, questLabel] {
             label.textColor = .white
@@ -33,6 +38,9 @@ final class HUDView: UIView {
         }
         questLabel.font = UIFont.systemFont(ofSize: 13, weight: .medium)
         questLabel.numberOfLines = 2
+        questLabel.backgroundColor = UIColor.black.withAlphaComponent(0.3)
+        questLabel.layer.cornerRadius = 8
+        questLabel.clipsToBounds = true
 
         hpBar.trackTintColor = UIColor(white: 0, alpha: 0.35)
         hpBar.progressTintColor = UIColor(red: 0.35, green: 0.9, blue: 0.4, alpha: 1)
@@ -46,6 +54,7 @@ final class HUDView: UIView {
         super.layoutSubviews()
         hurtView.frame = bounds
         let top = safeAreaInsets.top + 10
+        panelView.frame = CGRect(x: 8, y: top - 6, width: 312, height: 150)
         levelLabel.frame = CGRect(x: 16, y: top, width: 240, height: 22)
         moneyLabel.frame = CGRect(x: 16, y: top + 24, width: 240, height: 20)
         gemsLabel.frame = CGRect(x: 16, y: top + 45, width: 280, height: 20)

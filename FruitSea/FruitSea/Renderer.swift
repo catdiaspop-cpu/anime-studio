@@ -275,6 +275,7 @@ enum MeshBuilder {
         buildTerrain(into: &vertices)
         buildScenery(into: &vertices)
         buildIsland2Scenery(into: &vertices)
+        buildExtraScenery(into: &vertices)
         return vertices
     }
 
@@ -302,14 +303,28 @@ enum MeshBuilder {
         return max(h1, h2)
     }
 
-    static func terrainColor(height: Float, slope: Float) -> SIMD3<Float> {
-        if slope > 0.9 { return SIMD3<Float>(0.48, 0.45, 0.42) }
-        if height < -0.2 { return SIMD3<Float>(0.76, 0.70, 0.47) }
-        if height < 1.2 { return SIMD3<Float>(0.85, 0.76, 0.52) }
-        if height < 5.0 { return SIMD3<Float>(0.36, 0.62, 0.30) }
-        return SIMD3<Float>(0.93, 0.91, 0.86)
+    static func lerpColor(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ t: Float) -> SIMD3<Float> {
+        SIMD3<Float>(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t)
     }
 
+    static func terrainColor(height: Float, slope: Float, x: Float, z: Float) -> SIMD3<Float> {
+        let patch = 0.5 + 0.5 * sin(x * 0.21 + z * 0.17) * cos(z * 0.27 - x * 0.11)
+        var col = lerpColor(SIMD3<Float>(0.30, 0.58, 0.26), SIMD3<Float>(0.45, 0.68, 0.32), patch)
+        if height < -0.35 {
+            col = SIMD3<Float>(0.72, 0.66, 0.44)
+        } else if height < 0.35 {
+            col = SIMD3<Float>(0.82, 0.72, 0.48)
+        } else if height < 1.4 {
+            col = lerpColor(SIMD3<Float>(0.85, 0.76, 0.52), col, smoothstep(0.35, 1.4, height))
+        }
+        if slope > 0.55 {
+            col = lerpColor(col, SIMD3<Float>(0.48, 0.45, 0.42), smoothstep(0.55, 1.1, slope))
+        }
+        if height > 5.2 {
+            col = lerpColor(col, SIMD3<Float>(0.93, 0.91, 0.86), smoothstep(5.2, 7.5, height))
+        }
+        return col
+    }
     static func appendVertex(
         _ position: SIMD3<Float>,
         _ normal: SIMD3<Float>,
@@ -463,7 +478,7 @@ enum MeshBuilder {
         let maxX: Float = 196
         let minZ: Float = -118
         let maxZ: Float = 56
-        let step: Float = 2.6
+        let step: Float = 2.0
         let cellsX = Int((maxX - minX) / step)
         let cellsZ = Int((maxZ - minZ) / step)
         func vertex(_ i: Int, _ j: Int) -> Vertex {
@@ -478,7 +493,7 @@ enum MeshBuilder {
             return Vertex(
                 position: SIMD3<Float>(x, y, z),
                 normal: normal,
-                color: terrainColor(height: y, slope: slope)
+                color: terrainColor(height: y, slope: slope, x: x, z: z)
             )
         }
         for j in 0..<cellsZ {
@@ -619,6 +634,68 @@ enum MeshBuilder {
                      radii: SIMD3<Float>(1.0, 0.9, 1.0),
                      color: SIMD3<Float>(0.34, 0.62, 0.30),
                      into: &vertices)
+    }
+
+    static func buildExtraScenery(into vertices: inout [Vertex]) {
+        let palmSpots: [(Float, Float)] = [(-18, 6), (18, -10), (-4, 18), (24, 6), (138, -58)]
+        for (x, z) in palmSpots {
+            let g = heightAt(x: x, z: z) - 0.15
+            addCylinder(base: SIMD3<Float>(x, g, z), radius: 0.22, height: 3.4,
+                        color: SIMD3<Float>(0.55, 0.42, 0.28), segments: 6, into: &vertices)
+            addEllipsoid(center: SIMD3<Float>(x, g + 3.8, z), radii: SIMD3<Float>(1.9, 0.7, 1.9),
+                         color: SIMD3<Float>(0.35, 0.65, 0.30), into: &vertices)
+            addEllipsoid(center: SIMD3<Float>(x + 0.4, g + 3.2, z + 0.2), radii: SIMD3<Float>(0.22, 0.22, 0.22),
+                         color: SIMD3<Float>(0.40, 0.28, 0.16), into: &vertices)
+        }
+        let bushSpots: [(Float, Float)] = [(-10, 12), (8, -14), (20, 2), (-16, -12), (146, -84), (168, -66)]
+        for (x, z) in bushSpots {
+            let g = heightAt(x: x, z: z)
+            addEllipsoid(center: SIMD3<Float>(x, g + 0.45, z), radii: SIMD3<Float>(0.9, 0.6, 0.9),
+                         color: SIMD3<Float>(0.22, 0.45, 0.22), into: &vertices)
+        }
+        let flowerSpots: [(Float, Float)] = [(-6, 8), (3, 14), (12, 4), (-13, -4), (7, -7), (149, -64), (158, -75)]
+        let flowerColors: [SIMD3<Float>] = [SIMD3<Float>(0.95, 0.4, 0.55), SIMD3<Float>(0.98, 0.8, 0.3), SIMD3<Float>(0.95, 0.95, 0.95)]
+        for (idx, spot) in flowerSpots.enumerated() {
+            let (x, z) = spot
+            let g = heightAt(x: x, z: z)
+            addBox(center: SIMD3<Float>(x, g + 0.28, z), size: SIMD3<Float>(0.1, 0.55, 0.1),
+                   color: SIMD3<Float>(0.25, 0.5, 0.25), into: &vertices)
+            addBox(center: SIMD3<Float>(x, g + 0.62, z), size: SIMD3<Float>(0.34, 0.34, 0.34),
+                   color: flowerColors[idx % flowerColors.count], rotY: Float(idx) * 0.7, into: &vertices)
+        }
+        let barrelSpots: [(Float, Float)] = [(-5.8, 3.2), (11.5, -4.2), (141, -60)]
+        for (x, z) in barrelSpots {
+            let g = heightAt(x: x, z: z)
+            addCylinder(base: SIMD3<Float>(x, g, z), radius: 0.42, height: 0.95,
+                        color: SIMD3<Float>(0.55, 0.38, 0.22), segments: 8, into: &vertices)
+        }
+        var dz: Float = 24
+        while dz < 37 {
+            let g = heightAt(x: 2, z: dz)
+            let y = max(g, -0.15) + 0.35
+            addBox(center: SIMD3<Float>(2, y, dz), size: SIMD3<Float>(2.4, 0.18, 1.15),
+                   color: SIMD3<Float>(0.52, 0.38, 0.24), into: &vertices)
+            dz += 1.25
+        }
+        addCylinder(base: SIMD3<Float>(0.9, -1.2, 35), radius: 0.16, height: 1.8,
+                    color: SIMD3<Float>(0.40, 0.30, 0.20), segments: 6, into: &vertices)
+        addCylinder(base: SIMD3<Float>(3.1, -1.2, 35), radius: 0.16, height: 1.8,
+                    color: SIMD3<Float>(0.40, 0.30, 0.20), segments: 6, into: &vertices)
+        let pathSpots: [(Float, Float)] = [(7, 9.4), (9.5, 9.8), (12, 10.1), (14.2, 10.2)]
+        for (x, z) in pathSpots {
+            let g = heightAt(x: x, z: z)
+            addBox(center: SIMD3<Float>(x, g + 0.07, z), size: SIMD3<Float>(1.3, 0.14, 1.3),
+                   color: SIMD3<Float>(0.60, 0.58, 0.54), rotY: 0.4, into: &vertices)
+        }
+        for i in 0..<8 {
+            let a = Float(i) * Float.pi * 0.25
+            let x = 150 + cos(a) * 10
+            let z = -70 + sin(a) * 10
+            let g = heightAt(x: x, z: z)
+            let hgt: Float = 2.2 + Float(i % 3) * 0.5
+            addBox(center: SIMD3<Float>(x, g + hgt * 0.5, z), size: SIMD3<Float>(1.1, hgt, 1.1),
+                   color: SIMD3<Float>(0.46, 0.44, 0.48), rotY: a + 0.4, into: &vertices)
+        }
     }
 
     static func buildIsland2Scenery(into vertices: inout [Vertex]) {
