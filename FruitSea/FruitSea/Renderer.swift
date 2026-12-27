@@ -146,7 +146,7 @@ final class Renderer: NSObject, MTKViewDelegate {
 
         let depthStencilDescriptor = MTLDepthStencilDescriptor()
         depthStencilDescriptor.depthCompareFunction = .less
-        depthStencilDescriptor.depthWriteEnabled = true
+        depthStencilDescriptor.isDepthWriteEnabled = true
         self.depthStencilState = device.makeDepthStencilState(descriptor: depthStencilDescriptor)!
 
         let vertices = MeshBuilder.build()
