@@ -1,0 +1,53 @@
+name: Build iOS (unsigned IPA)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort | tail -1)"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: FruitSea
+        run: xcodegen generate
+
+      - name: Build unsigned app
+        run: >-
+          xcodebuild
+          -project FruitSea/FruitSea.xcodeproj
+          -scheme FruitSea
+          -configuration Release
+          -sdk iphoneos
+          -destination 'generic/platform=iOS'
+          -derivedDataPath FruitSea/build
+          CODE_SIGNING_ALLOWED=NO
+          CODE_SIGNING_REQUIRED=NO
+          build
+
+      - name: Package IPA
+        run: |
+          APP_PATH="$(find FruitSea/build/Build/Products/Release-iphoneos -maxdepth 1 -name 'FruitSea.app' | head -n 1)"
+          echo "App: $APP_PATH"
+          rm -rf Payload FruitSea.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry FruitSea.ipa Payload
+          ls -lh FruitSea.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FruitSea-ipa
+          path: FruitSea.ipa
+          retention-days: 30
+

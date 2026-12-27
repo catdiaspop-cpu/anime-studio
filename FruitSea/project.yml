@@ -1,0 +1,23 @@
+name: FruitSea
+options:
+  bundleIdPrefix: com.fruitsea
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+targets:
+  FruitSea:
+    type: application
+    platform: iOS
+    sources:
+      - path: FruitSea
+    info:
+      path: FruitSea/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fruitsea.game
+        PRODUCT_NAME: FruitSea
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
