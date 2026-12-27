@@ -203,6 +203,10 @@ final class Renderer: NSObject, MTKViewDelegate {
             encoder.setVertexBuffer(uniformBuffer, offset: 0, index: 1)
             encoder.setFragmentBuffer(uniformBuffer, offset: 0, index: 1)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertexCount)
+            if !dynamicVertices.isEmpty {
+                encoder.setVertexBuffer(dynamicBuffer, offset: 0, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: dynamicVertices.count)
+            }
             encoder.endEncoding()
         }
         commandBuffer.present(drawable)
@@ -561,6 +565,46 @@ enum MeshBuilder {
                      radii: SIMD3<Float>(1.0, 0.9, 1.0),
                      color: SIMD3<Float>(0.34, 0.62, 0.30),
                      into: &vertices)
+    }
+
+    static func buildHero(into vertices: inout [Vertex]) {
+        let x: Float = 5
+        let z: Float = 9
+        let ground = heightAt(x: x, z: z)
+        func part(_ lx: Float, _ ly: Float, _ lz: Float,
+                  _ sx: Float, _ sy: Float, _ sz: Float,
+                  _ color: SIMD3<Float>) {
+            addBox(center: SIMD3<Float>(x + lx, ground + ly, z + lz),
+                   size: SIMD3<Float>(sx, sy, sz),
+                   color: color,
+                   into: &vertices)
+        }
+        let pants = SIMD3<Float>(0.20, 0.24, 0.42)
+        let shirt = SIMD3<Float>(0.80, 0.24, 0.18)
+        let skin = SIMD3<Float>(0.96, 0.76, 0.58)
+        part(-0.18, 0.28, 0, 0.30, 0.56, 0.34, pants)
+        part(0.18, 0.28, 0, 0.30, 0.56, 0.34, pants)
+        part(0, 0.98, 0, 0.74, 0.86, 0.40, shirt)
+        part(-0.52, 0.95, 0, 0.26, 0.82, 0.32, shirt)
+        part(0.52, 0.95, 0, 0.26, 0.82, 0.32, shirt)
+        part(0, 1.68, 0, 0.52, 0.52, 0.52, skin)
+        part(0, 2.02, 0, 0.56, 0.18, 0.56, SIMD3<Float>(0.30, 0.20, 0.12))
+        part(0.68, 1.15, 0.1, 0.09, 1.1, 0.18, SIMD3<Float>(0.78, 0.80, 0.84))
+    }
+}
+tAt(x: x, z: z)
+            addEllipsoid(center: SIMD3<Float>(x, g + s * 0.3, z),
+                         radii: SIMD3<Float>(s, s * 0.65, s * 0.85),
+                         color: SIMD3<Float>(0.50, 0.48, 0.52),
+                         into: &vertices)
+        }
+
+        let wood = SIMD3<Float>(0.62, 0.45, 0.28)
+        let crateGround = heightAt(x: 147, z: -66)
+        addBox(center: SIMD3<Float>(147, crateGround + 0.5, -66),
+               size: SIMD3<Float>(1, 1, 1), color: wood, rotY: 0.7, into: &vertices)
+        addBox(center: SIMD3<Float>(148.1, crateGround + 0.4, -65.4),
+               size: SIMD3<Float>(0.8, 0.8, 0.8), color: wood, rotY: -0.3, into: &vertices)
     }
 
     static func buildHero(into vertices: inout [Vertex]) {

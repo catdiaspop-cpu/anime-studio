@@ -1,0 +1,1109 @@
+import Foundation
+import simd
+
+// MARK: - Persistent data
+
+struct PlayerStats: Codable {
+    var level: Int = 1
+    var xp: Int = 0
+    var money: Int = 100
+    var gems: Int = 5
+    var mastery: Int = 0
+    var kills: Int = 0
+    var xpNext: Int { 40 + (level - 1) * 30 }
+}
+
+struct AbilityDef: Codable {
+    var name: String = "Моя сила"
+    var element: Int = 0   // 0 fire, 1 ice, 2 lightning, 3 dark
+    var kind: Int = 0      // 0 projectile, 1 anchor-pull, 2 spear-ride
+    var speed: Float = 24
+    var size: Float = 1
+    var damage: Float = 25
+    var count: Int = 1
+    var homing: Bool = false
+}
+
+struct SaveData: Codable {
+    var stats: PlayerStats = PlayerStats()
+    var customs: [AbilityDef] = []
+    var questStep: Int = 0
+}
+
+// MARK: - Entities
+
+struct Enemy {
+    var spawnX: Float
+    var spawnZ: Float
+    var x: Float
+    var z: Float
+    var facing: Float = 0
+    var hp: Float
+    var maxHp: Float
+    var damage: Float
+    var speed: Float
+    var scale: Float = 1
+    var isBoss: Bool = false
+    var torsoColor: SIMD3<Float>
+    var pantsColor: SIMD3<Float>
+    var walkPhase: Float = 0
+    var attackCooldown: Float = 0
+    var swing: Float = -1
+    var hitFlash: Float = 0
+    var knockX: Float = 0
+    var knockZ: Float = 0
+    var slowTimer: Float = 0
+    var deadTimer: Float = -1
+    var deathAnim: Float = 0
+    var wanderX: Float = 0
+    var wanderZ: Float = 0
+    var wanderTimer: Float = 0
+}
+
+struct Projectile {
+    var id: Int
+    var kind: Int = 0
+    var element: Int = 0
+    var pos: SIMD3<Float>
+    var vel: SIMD3<Float>
+    var life: Float = 1
+    var damage: Float = 10
+    var size: Float = 1
+    var homing: Bool = false
+}
+
+struct Particle {
+    var pos: SIMD3<Float>
+    var vel: SIMD3<Float>
+    var life: Float
+    var maxLife: Float
+    var size: Float
+    var color: SIMD3<Float>
+}
+
+func turnToward(_ current: Float, _ target: Float, _ maxStep: Float) -> Float {
+    var diff = target - current
+    while diff > Float.pi { diff -= 2 * Float.pi }
+    while diff < -Float.pi { diff += 2 * Float.pi }
+    if diff > maxStep { return current + maxStep }
+    if diff < -maxStep { return current - maxStep }
+    return target
+}
+
+// MARK: - Game
+
+final class Game {
+    // Persisted
+    var stats = PlayerStats()
+    var customs: [AbilityDef] = []
+    var questStep: Int = 0
+    var questKillCount: Int = 0
+    var bossQuestDone: Bool = false
+
+    // Admin flags
+    var godMode: Bool = false
+    var speedMultiplier: Float = 1
+    var damageMultiplier: Float = 1
+
+    // Player state
+    var playerX: Float = 5
+    var playerZ: Float = 9
+    var playerYaw: Float = -2.63
+    var jumpOffset: Float = 0
+    var vy: Float = 0
+    var walkPhase: Float = 0
+    var moveBlend: Float = 0
+    var elapsed: Float = 0
+    var hp: Float = 100
+    var attackCooldown: Float = 0
+    var swingTimer: Float = -1
+    var castCooldown: Float = 0
+    var dashCooldown: Float = 0
+    var dashVelX: Float = 0
+    var dashVelZ: Float = 0
+    var hurtFlash: Float = 0
+
+    // Camera (third person follow)
+    var camYaw: Float = 0
+    var camPitch: Float = 0.42
+    let camDistance: Float = 9.5
+
+    // World entities
+    var enemies: [Enemy] = []
+    var projectiles: [Projectile] = []
+    var particles: [Particle] = []
+    var nextProjectileId: Int = 1
+    var ridingId: Int? = nil
+    var portalCooldown: Float = 0
+    let portalAX: Float = 16
+    let portalAZ: Float = 10
+    let portalBX: Float = 134
+    let portalBZ: Float = -60
+
+    init() {
+        camYaw = playerYaw + Float.pi
+        loadAll()
+        hp = maxPlayerHp()
+        spawnInitialEnemies()
+    }
+
+    // MARK: Derived values
+
+    func maxPlayerHp() -> Float {
+        100 + Float(stats.level - 1) * 12
+    }
+
+    func playerPosition() -> SIMD3<Float> {
+        SIMD3<Float>(playerX, MeshBuilder.heightAt(x: playerX, z: playerZ) + jumpOffset, playerZ)
+    }
+
+    func cameraTarget() -> SIMD3<Float> {
+        playerPosition() + SIMD3<Float>(0, 1.7, 0)
+    }
+
+    func cameraEye() -> SIMD3<Float> {
+        let target = cameraTarget()
+        let cp = cos(camPitch)
+        var eye = target + SIMD3<Float>(
+            camDistance * cp * sin(camYaw),
+            camDistance * sin(camPitch),
+            camDistance * cp * cos(camYaw)
+        )
+        let groundY = MeshBuilder.heightAt(x: eye.x, z: eye.z) + 0.7
+        eye.y = max(eye.y, groundY)
+        return eye
+    }
+
+    func forwardDir(_ yaw: Float) -> SIMD3<Float> {
+        SIMD3<Float>(sin(yaw), 0, cos(yaw))
+    }
+
+    func elementColor(_ e: Int) -> SIMD3<Float> {
+        switch e {
+        case 1: return SIMD3<Float>(0.55, 0.85, 1.0)
+        case 2: return SIMD3<Float>(0.65, 0.75, 1.0)
+        case 3: return SIMD3<Float>(0.65, 0.35, 0.95)
+        default: return SIMD3<Float>(1.0, 0.5, 0.15)
+        }
+    }
+
+    func questDescription() -> String {
+        switch questStep {
+        case 0: return "Задание: победи врагов \(questKillCount)/5  (награда 500🪙)"
+        case 1: return "Задание: достигни 3 уровня  (сейчас \(stats.level))"
+        case 2: return "Задание: победи БОССА на втором острове 🏝️"
+        case 3: return "Задание: создай свою способность (кнопка ✨ СВОЯ СИЛА)"
+        default: return "Ты легенда морей! Качайся и богатей дальше 🌊"
+        }
+    }
+
+    func enemyCenter(_ index: Int) -> SIMD3<Float> {
+        let e = enemies[index]
+        return SIMD3<Float>(e.x, MeshBuilder.heightAt(x: e.x, z: e.z) + 1.2 * e.scale, e.z)
+    }
+
+    // MARK: Persistence
+
+    func saveAll() {
+        let data = SaveData(stats: stats, customs: customs, questStep: questStep)
+        if let encoded = try? JSONEncoder().encode(data) {
+            UserDefaults.standard.set(encoded, forKey: "fruitsea_save_v1")
+        }
+    }
+
+    func loadAll() {
+        if let data = UserDefaults.standard.data(forKey: "fruitsea_save_v1"),
+           let decoded = try? JSONDecoder().decode(SaveData.self, from: data) {
+            stats = decoded.stats
+            customs = decoded.customs
+            questStep = decoded.questStep
+        }
+    }
+
+    func resetAll() {
+        stats = PlayerStats()
+        customs = []
+        questStep = 0
+        questKillCount = 0
+        bossQuestDone = false
+        hp = maxPlayerHp()
+        playerX = 5
+        playerZ = 9
+        playerYaw = -2.63
+        camYaw = playerYaw + Float.pi
+        jumpOffset = 0
+        vy = 0
+        dashVelX = 0
+        dashVelZ = 0
+        ridingId = nil
+        projectiles = []
+        particles = []
+        spawnInitialEnemies()
+        saveAll()
+    }
+
+    // MARK: Progression
+
+    func grantXPInternal(_ amount: Int) {
+        stats.xp += amount
+        while stats.xp >= stats.xpNext {
+            stats.xp -= stats.xpNext
+            stats.level += 1
+            hp = min(maxPlayerHp(), hp + 40)
+            burst(at: playerPosition() + SIMD3<Float>(0, 2, 0),
+                  color: SIMD3<Float>(1.0, 0.85, 0.3), count: 20, speed: 5, life: 0.8, size: 0.2)
+        }
+    }
+
+    func grantXP(_ amount: Int) {
+        grantXPInternal(amount)
+        checkQuests()
+    }
+
+    func normalizeXP() {
+        grantXPInternal(0)
+        checkQuests()
+    }
+
+    func checkQuests() {
+        var changed = true
+        var guardIter = 0
+        while changed && guardIter < 6 {
+            guardIter += 1
+            changed = false
+            if questStep == 0 && questKillCount >= 5 {
+                questKillCount = 0
+                stats.money += 500
+                stats.gems += 10
+                grantXPInternal(40)
+                hp = min(maxPlayerHp(), hp + 40)
+                questStep = 1
+                changed = true
+            } else if questStep == 1 && stats.level >= 3 {
+                stats.money += 1000
+                questStep = 2
+                spawnEnemy(atX: 150, z: -70, tier: 2.2, boss: true,
+                           torso: SIMD3<Float>(0.35, 0.2, 0.5), pants: SIMD3<Float>(0.15, 0.12, 0.2))
+                changed = true
+            } else if questStep == 2 && bossQuestDone {
+                bossQuestDone = false
+                stats.money += 3000
+                stats.gems += 25
+                grantXPInternal(120)
+                questStep = 3
+                changed = true
+            } else if questStep == 3 && !customs.isEmpty {
+                stats.gems += 5
+                questStep = 4
+                changed = true
+            }
+        }
+        saveAll()
+    }
+
+    // MARK: Spawning
+
+    func spawnInitialEnemies() {
+        enemies = []
+        let palettes: [(SIMD3<Float>, SIMD3<Float>)] = [
+            (SIMD3<Float>(0.16, 0.5, 0.55), SIMD3<Float>(0.30, 0.26, 0.40)),
+            (SIMD3<Float>(0.55, 0.30, 0.60), SIMD3<Float>(0.25, 0.25, 0.30)),
+            (SIMD3<Float>(0.65, 0.45, 0.20), SIMD3<Float>(0.40, 0.30, 0.20)),
+            (SIMD3<Float>(0.30, 0.55, 0.30), SIMD3<Float>(0.35, 0.30, 0.28))
+        ]
+        let spots1: [(Float, Float)] = [(-6, 2), (12, -2), (-12, -8), (0, -6), (15, 9), (-4, 14)]
+        for (idx, spot) in spots1.enumerated() {
+            let pal = palettes[idx % palettes.count]
+            spawnEnemy(atX: spot.0, z: spot.1, tier: 1, boss: false, torso: pal.0, pants: pal.1)
+        }
+        let spots2: [(Float, Float)] = [(140, -66), (158, -62), (146, -80), (162, -74), (136, -76)]
+        for (idx, spot) in spots2.enumerated() {
+            let pal = palettes[(idx + 1) % palettes.count]
+            spawnEnemy(atX: spot.0, z: spot.1, tier: 1.7, boss: false, torso: pal.0, pants: pal.1)
+        }
+    }
+
+    func spawnEnemy(atX x: Float, z: Float, tier: Float, boss: Bool, torso: SIMD3<Float>, pants: SIMD3<Float>) {
+        let hpValue: Float = boss ? 340 : 36 * tier
+        let e = Enemy(
+            spawnX: x, spawnZ: z, x: x, z: z,
+            hp: hpValue, maxHp: hpValue,
+            damage: boss ? 16 : 6 * tier,
+            speed: boss ? 3.4 : 3.0 + tier * 0.35,
+            scale: boss ? 1.85 : 1.0,
+            isBoss: boss,
+            torsoColor: torso, pantsColor: pants,
+            wanderX: x, wanderZ: z
+        )
+        enemies.append(e)
+    }
+
+    func spawnBossFront() {
+        let f = forwardDir(playerYaw)
+        let x = playerX + f.x * 7
+        let z = playerZ + f.z * 7
+        spawnEnemy(atX: x, z: z, tier: 2, boss: true,
+                   torso: SIMD3<Float>(0.35, 0.2, 0.5), pants: SIMD3<Float>(0.15, 0.12, 0.2))
+    }
+
+    func spawnEnemyFront() {
+        let f = forwardDir(playerYaw)
+        let palettes: [(SIMD3<Float>, SIMD3<Float>)] = [
+            (SIMD3<Float>(0.16, 0.5, 0.55), SIMD3<Float>(0.30, 0.26, 0.40)),
+            (SIMD3<Float>(0.55, 0.30, 0.60), SIMD3<Float>(0.25, 0.25, 0.30))
+        ]
+        let idx = Int.random(in: 0..<palettes.count)
+        spawnEnemy(atX: playerX + f.x * 6, z: playerZ + f.z * 6, tier: 1, boss: false,
+                   torso: palettes[idx].0, pants: palettes[idx].1)
+    }
+
+    func teleportHome() {
+        playerX = 5
+        playerZ = 9
+        playerYaw = -2.63
+        camYaw = playerYaw + Float.pi
+        jumpOffset = 0
+        vy = 0
+        ridingId = nil
+    }
+
+    func teleportIsland2() {
+        playerX = portalBX - 4
+        playerZ = portalBZ
+        jumpOffset = 0
+        vy = 0
+        ridingId = nil
+    }
+
+    func healFull() {
+        hp = maxPlayerHp()
+    }
+
+    // MARK: Particles
+
+    func burst(at pos: SIMD3<Float>, color: SIMD3<Float>, count: Int, speed: Float, life: Float = 0.55, size: Float = 0.16) {
+        for _ in 0..<count {
+            let v = SIMD3<Float>(Float.random(in: -1...1), Float.random(in: -0.3...1.2), Float.random(in: -1...1))
+            let dir = vecNormalized(v)
+            let pLife = life * Float.random(in: 0.6...1.1)
+            particles.append(Particle(
+                pos: pos,
+                vel: dir * speed * Float.random(in: 0.4...1.0),
+                life: pLife, maxLife: pLife,
+                size: size * Float.random(in: 0.7...1.3),
+                color: color
+            ))
+        }
+        if particles.count > 500 {
+            particles.removeFirst(particles.count - 500)
+        }
+    }
+
+    // MARK: Combat
+
+    func damagePlayer(_ amount: Float) {
+        if godMode { return }
+        hp -= amount
+        hurtFlash = 0.3
+        if hp <= 0 {
+            hp = maxPlayerHp()
+            playerX = 5
+            playerZ = 9
+            playerYaw = -2.63
+            camYaw = playerYaw + Float.pi
+            jumpOffset = 0
+            vy = 0
+            dashVelX = 0
+            dashVelZ = 0
+            ridingId = nil
+            stats.money = max(0, stats.money - 50)
+            burst(at: playerPosition() + SIMD3<Float>(0, 1, 0),
+                  color: SIMD3<Float>(1, 0.4, 0.3), count: 12, speed: 4)
+            saveAll()
+        }
+    }
+
+    func damageEnemy(_ index: Int, damage: Float, knockX: Float, knockZ: Float, element: Int) {
+        if enemies[index].deadTimer >= 0 { return }
+        enemies[index].hp -= damage
+        enemies[index].hitFlash = 0.15
+        enemies[index].knockX += knockX
+        enemies[index].knockZ += knockZ
+        if element == 1 { enemies[index].slowTimer = 2 }
+        let col: SIMD3<Float> = element >= 0 ? elementColor(element) : SIMD3<Float>(0.9, 0.3, 0.25)
+        burst(at: enemyCenter(index), color: col, count: element >= 0 ? 10 : 6, speed: 4)
+        if enemies[index].hp <= 0 {
+            enemies[index].deadTimer = 0
+            let boss = enemies[index].isBoss
+            stats.kills += 1
+            questKillCount += 1
+            stats.money += boss ? 400 : 25
+            if boss {
+                stats.gems += 5
+                if questStep == 2 { bossQuestDone = true }
+            } else if Int.random(in: 0..<4) == 0 {
+                stats.gems += 1
+            }
+            grantXP(boss ? 120 : 18)
+            saveAll()
+        }
+    }
+
+    func applyMelee() {
+        let f = forwardDir(playerYaw)
+        let dmg = (12 + Float(stats.level) * 2) * damageMultiplier
+        for i in enemies.indices {
+            if enemies[i].deadTimer >= 0 { continue }
+            let dx = enemies[i].x - playerX
+            let dz = enemies[i].z - playerZ
+            let dist = sqrt(dx * dx + dz * dz)
+            let reach = 2.9 * enemies[i].scale
+            if dist > reach { continue }
+            let dot = (dx * f.x + dz * f.z) / max(dist, 0.001)
+            if dot < 0.3 && dist > 1.2 { continue }
+            let kx = dx / max(dist, 0.001) * 7
+            let kz = dz / max(dist, 0.001) * 7
+            damageEnemy(i, damage: dmg, knockX: kx, knockZ: kz, element: -1)
+        }
+    }
+
+    func tryDash() {
+        if dashCooldown > 0 || ridingId != nil { return }
+        dashCooldown = 1.6
+        let f = forwardDir(playerYaw)
+        dashVelX = f.x * 27
+        dashVelZ = f.z * 27
+        burst(at: playerPosition() + SIMD3<Float>(0, 0.8, 0),
+              color: SIMD3<Float>(0.6, 0.9, 1.0), count: 8, speed: 3)
+    }
+
+    // MARK: Abilities (universal executor)
+
+    func castFireball() {
+        castProjectile(element: 0, speed: 24, size: 1, damage: 26, count: 1, homing: false)
+    }
+
+    func castAnchorDefault() {
+        castAnchor(element: 2, speed: 30, size: 1, damage: 12)
+    }
+
+    func castSpearDefault() {
+        castSpear(element: 0, speed: 26, size: 1, damage: 30, count: 1)
+    }
+
+    func castCustom(_ def: AbilityDef) {
+        switch def.kind {
+        case 1:
+            castAnchor(element: def.element, speed: def.speed, size: def.size, damage: def.damage)
+        case 2:
+            castSpear(element: def.element, speed: def.speed, size: def.size, damage: def.damage, count: def.count)
+        default:
+            castProjectile(element: def.element, speed: def.speed, size: def.size, damage: def.damage, count: def.count, homing: def.homing)
+        }
+    }
+
+    func castOrigin() -> SIMD3<Float> {
+        playerPosition() + SIMD3<Float>(0, 1.5, 0) + forwardDir(playerYaw) * 0.9
+    }
+
+    func castProjectile(element: Int, speed: Float, size: Float, damage: Float, count: Int, homing: Bool) {
+        if castCooldown > 0 || ridingId != nil { return }
+        castCooldown = 0.85
+        let n = max(1, count)
+        let origin = castOrigin()
+        for k in 0..<n {
+            let yaw = playerYaw + (Float(k) - Float(n - 1) * 0.5) * 0.13
+            let vel = SIMD3<Float>(sin(yaw) * speed, 1.2, cos(yaw) * speed)
+            projectiles.append(Projectile(
+                id: nextProjectileId, kind: 0, element: element,
+                pos: origin, vel: vel, life: 2.2, damage: damage, size: size, homing: homing
+            ))
+            nextProjectileId += 1
+        }
+        stats.mastery += 1
+    }
+
+    func castAnchor(element: Int, speed: Float, size: Float, damage: Float) {
+        if castCooldown > 0 || ridingId != nil { return }
+        castCooldown = 0.9
+        let vel = SIMD3<Float>(sin(playerYaw) * speed, 0.6, cos(playerYaw) * speed)
+        projectiles.append(Projectile(
+            id: nextProjectileId, kind: 1, element: element,
+            pos: castOrigin(), vel: vel, life: 26 / speed, damage: damage, size: size, homing: false
+        ))
+        nextProjectileId += 1
+        stats.mastery += 1
+    }
+
+    func castSpear(element: Int, speed: Float, size: Float, damage: Float, count: Int) {
+        if castCooldown > 0 || ridingId != nil { return }
+        castCooldown = 1.0
+        let n = max(1, count)
+        let origin = castOrigin() + SIMD3<Float>(0, 0.1, 0)
+        var middleId = -1
+        for k in 0..<n {
+            let yaw = playerYaw + (Float(k) - Float(n - 1) * 0.5) * 0.16
+            let vel = SIMD3<Float>(sin(yaw) * speed, 2.0, cos(yaw) * speed)
+            let pid = nextProjectileId
+            nextProjectileId += 1
+            if k == n / 2 { middleId = pid }
+            projectiles.append(Projectile(
+                id: pid, kind: 2, element: element,
+                pos: origin, vel: vel, life: 3.2, damage: damage, size: size, homing: false
+            ))
+        }
+        ridingId = middleId
+        stats.mastery += 2
+    }
+
+    func activateAnchor(at point: SIMD3<Float>, color: SIMD3<Float>) {
+        let dx = point.x - playerX
+        let dz = point.z - playerZ
+        let dist = sqrt(dx * dx + dz * dz)
+        if dist > 0.5 {
+            dashVelX = dx / dist * 36
+            dashVelZ = dz / dist * 36
+        }
+        burst(at: point, color: color, count: 10, speed: 4)
+    }
+
+    func explodeSpear(at pos: SIMD3<Float>, damage: Float, size: Float, element: Int) {
+        let radius = 4.2 * size
+        for i in enemies.indices {
+            if enemies[i].deadTimer >= 0 { continue }
+            let dx = enemies[i].x - pos.x
+            let dz = enemies[i].z - pos.z
+            let dist = sqrt(dx * dx + dz * dz)
+            if dist < radius + enemies[i].scale {
+                let kx = dx / max(dist, 0.001) * 9
+                let kz = dz / max(dist, 0.001) * 9
+                damageEnemy(i, damage: damage, knockX: kx, knockZ: kz, element: element)
+            }
+        }
+        burst(at: pos, color: elementColor(element), count: 22, speed: 7, life: 0.7, size: 0.22)
+    }
+
+    func nearestEnemyPos(to pos: SIMD3<Float>, range: Float) -> SIMD3<Float>? {
+        var best: SIMD3<Float>? = nil
+        var bestDist = range
+        for i in enemies.indices {
+            if enemies[i].deadTimer >= 0 { continue }
+            let c = enemyCenter(i)
+            let d = vecLength(c - pos)
+            if d < bestDist {
+                bestDist = d
+                best = c
+            }
+        }
+        return best
+    }
+
+    // MARK: Update
+
+    func update(dt: Float, input: InputState) {
+        elapsed += dt
+
+        // Camera input
+        camYaw -= input.cameraDX * 0.006
+        camPitch += input.cameraDY * 0.005
+        camPitch = min(max(camPitch, 0.08), 1.25)
+        input.cameraDX = 0
+        input.cameraDY = 0
+
+        // Timers
+        attackCooldown = max(0, attackCooldown - dt)
+        castCooldown = max(0, castCooldown - dt)
+        dashCooldown = max(0, dashCooldown - dt)
+        hurtFlash = max(0, hurtFlash - dt)
+        portalCooldown = max(0, portalCooldown - dt)
+        if swingTimer >= 0 {
+            swingTimer += dt
+            if swingTimer > 0.28 { swingTimer = -1 }
+        }
+
+        let riding = ridingId != nil
+
+        // Movement (skipped while riding a spear)
+        if !riding {
+            let fwdX = -sin(camYaw)
+            let fwdZ = -cos(camYaw)
+            let rightX = cos(camYaw)
+            let rightZ = -sin(camYaw)
+            var mx = fwdX * (-input.stickY) + rightX * input.stickX
+            var mz = fwdZ * (-input.stickY) + rightZ * input.stickX
+            var mag = sqrt(mx * mx + mz * mz)
+            if mag > 1 {
+                mx /= mag
+                mz /= mag
+                mag = 1
+            }
+            var speed = 7.4 * mag * speedMultiplier
+            if MeshBuilder.heightAt(x: playerX, z: playerZ) < -0.3 { speed *= 0.55 }
+            playerX += (mx * speed + dashVelX) * dt
+            playerZ += (mz * speed + dashVelZ) * dt
+            moveBlend += (min(mag, 1) - moveBlend) * min(1, dt * 10)
+            if mag > 0.12 {
+                playerYaw = turnToward(playerYaw, atan2(mx, mz), dt * 12)
+            }
+            walkPhase += dt * speed * 1.7
+        } else {
+            moveBlend += (0 - moveBlend) * min(1, dt * 10)
+        }
+        let dashDecay = max(0, 1 - 5 * dt)
+        dashVelX *= dashDecay
+        dashVelZ *= dashDecay
+
+        // Jump / gravity
+        if input.jumpQueued {
+            input.jumpQueued = false
+            if !riding && jumpOffset <= 0.001 && vy == 0 {
+                vy = 8.4
+            }
+        }
+        if vy != 0 || jumpOffset > 0 {
+            jumpOffset += vy * dt
+            vy -= 22 * dt
+            if jumpOffset <= 0 {
+                jumpOffset = 0
+                vy = 0
+            }
+        }
+
+        // Melee attack
+        if input.attackQueued {
+            input.attackQueued = false
+            if attackCooldown <= 0 && !riding {
+                swingTimer = 0
+                attackCooldown = 0.45
+                applyMelee()
+            }
+        }
+
+        updateEnemies(dt: dt)
+        updateProjectiles(dt: dt, input: input)
+        updateParticles(dt: dt)
+        updatePortals()
+    }
+
+    func updateEnemies(dt: Float) {
+        for i in enemies.indices {
+            if enemies[i].deadTimer >= 0 {
+                enemies[i].deathAnim = min(1, enemies[i].deathAnim + dt * 3)
+                enemies[i].deadTimer += dt
+                if enemies[i].deadTimer > 6 {
+                    enemies[i].deadTimer = -1
+                    enemies[i].deathAnim = 0
+                    enemies[i].hp = enemies[i].maxHp
+                    enemies[i].x = enemies[i].spawnX
+                    enemies[i].z = enemies[i].spawnZ
+                    enemies[i].hitFlash = 0
+                    enemies[i].knockX = 0
+                    enemies[i].knockZ = 0
+                    enemies[i].slowTimer = 0
+                    enemies[i].swing = -1
+                }
+                continue
+            }
+            var e = enemies[i]
+            e.hitFlash = max(0, e.hitFlash - dt)
+            e.slowTimer = max(0, e.slowTimer - dt)
+            e.attackCooldown = max(0, e.attackCooldown - dt)
+            if e.swing >= 0 {
+                e.swing += dt
+                if e.swing > 0.3 { e.swing = -1 }
+            }
+            e.x += e.knockX * dt
+            e.z += e.knockZ * dt
+            let kd = max(0, 1 - 8 * dt)
+            e.knockX *= kd
+            e.knockZ *= kd
+
+            let dx = playerX - e.x
+            let dz = playerZ - e.z
+            let dist = sqrt(dx * dx + dz * dz)
+            let slowMul: Float = e.slowTimer > 0 ? 0.45 : 1
+
+            if dist <= 2.0 * e.scale {
+                e.facing = turnToward(e.facing, atan2(dx, dz), dt * 8)
+                if e.attackCooldown <= 0 {
+                    e.attackCooldown = 1.0
+                    e.swing = 0
+                    damagePlayer(e.damage)
+                }
+            } else if dist < 17 {
+                let sp = e.speed * slowMul
+                e.x += dx / max(dist, 0.001) * sp * dt
+                e.z += dz / max(dist, 0.001) * sp * dt
+                e.facing = turnToward(e.facing, atan2(dx, dz), dt * 8)
+                e.walkPhase += dt * sp * 2.2
+            } else {
+                e.wanderTimer -= dt
+                let wdx = e.wanderX - e.x
+                let wdz = e.wanderZ - e.z
+                let wdist = sqrt(wdx * wdx + wdz * wdz)
+                if e.wanderTimer <= 0 || wdist < 0.8 {
+                    e.wanderX = e.spawnX + Float.random(in: -6...6)
+                    e.wanderZ = e.spawnZ + Float.random(in: -6...6)
+                    e.wanderTimer = Float.random(in: 2...5)
+                } else {
+                    let sp = 1.3 * slowMul
+                    e.x += wdx / max(wdist, 0.001) * sp * dt
+                    e.z += wdz / max(wdist, 0.001) * sp * dt
+                    e.facing = turnToward(e.facing, atan2(wdx, wdz), dt * 6)
+                    e.walkPhase += dt * sp * 2.2
+                }
+            }
+
+            let d1 = sqrt(e.x * e.x + e.z * e.z)
+            let d2dx = e.x - 150
+            let d2dz = e.z + 70
+            let d2 = sqrt(d2dx * d2dx + d2dz * d2dz)
+            if d1 > 42 && d2 > 36 {
+                e.x = e.spawnX
+                e.z = e.spawnZ
+            }
+            enemies[i] = e
+        }
+    }
+
+    func updateProjectiles(dt: Float, input: InputState) {
+        var i = projectiles.count - 1
+        while i >= 0 {
+            var p = projectiles[i]
+            p.life -= dt
+
+            // Riding a spear: steer it, player stands on it
+            if p.kind == 2 && ridingId == p.id {
+                let desiredYaw = camYaw + Float.pi + input.stickX * 1.2
+                let curYaw = atan2(p.vel.z, p.vel.x)
+                let newYaw = turnToward(curYaw, desiredYaw, dt * 2.6)
+                let sp = max(16.0, vecLength(SIMD3<Float>(p.vel.x, 0, p.vel.z)))
+                let targetY = max(MeshBuilder.heightAt(x: p.pos.x, z: p.pos.z) + 1.5, 2.4)
+                let velY = min(max((targetY - p.pos.y) * 4, -9), 9)
+                p.vel = SIMD3<Float>(sin(newYaw) * sp, velY, cos(newYaw) * sp)
+                playerX = p.pos.x
+                playerZ = p.pos.z
+                let gy = MeshBuilder.heightAt(x: playerX, z: playerZ)
+                jumpOffset = max(0.35, p.pos.y - gy)
+                vy = 0
+                playerYaw = newYaw
+                burst(at: p.pos, color: elementColor(p.element), count: 1, speed: 0.6, life: 0.3, size: 0.14 * p.size)
+            } else if p.homing {
+                if let targetPos = nearestEnemyPos(to: p.pos, range: 30) {
+                    let speed = vecLength(p.vel)
+                    let desired = vecNormalized(targetPos - p.pos) * speed
+                    p.vel = vecNormalized(p.vel * 0.82 + desired * 0.18) * speed
+                }
+                burst(at: p.pos, color: elementColor(p.element), count: 1, speed: 0.5, life: 0.28, size: 0.13 * p.size)
+            }
+
+            p.pos = p.pos + p.vel * dt
+
+            var consumed = false
+            var anchorEnemyIndex = -1
+            if p.life <= 0 { consumed = true }
+            let groundY = MeshBuilder.heightAt(x: p.pos.x, z: p.pos.z)
+            if p.pos.y < groundY + 0.25 {
+                p.pos.y = groundY + 0.25
+                consumed = true
+            }
+            if !consumed {
+                for ei in enemies.indices where enemies[ei].deadTimer < 0 {
+                    let c = enemyCenter(ei)
+                    let d = vecLength(p.pos - c)
+                    if d < 1.25 * enemies[ei].scale * p.size + 0.4 {
+                        if p.kind == 2 {
+                            consumed = true
+                        } else if p.kind == 1 {
+                            anchorEnemyIndex = ei
+                            consumed = true
+                        } else {
+                            damageEnemy(ei, damage: p.damage, knockX: p.vel.x * 0.25, knockZ: p.vel.z * 0.25, element: p.element)
+                            consumed = true
+                        }
+                        break
+                    }
+                }
+            }
+
+            if consumed {
+                if p.kind == 2 {
+                    explodeSpear(at: p.pos, damage: p.damage, size: p.size, element: p.element)
+                    if ridingId == p.id {
+                        ridingId = nil
+                        vy = 6.5
+                    }
+                } else if p.kind == 1 {
+                    if anchorEnemyIndex >= 0 {
+                        let dirToPlayer = vecNormalized(SIMD3<Float>(playerX - p.pos.x, 0, playerZ - p.pos.z))
+                        damageEnemy(anchorEnemyIndex, damage: p.damage,
+                                    knockX: -dirToPlayer.x * 8, knockZ: -dirToPlayer.z * 8, element: p.element)
+                    }
+                    activateAnchor(at: p.pos, color: elementColor(p.element))
+                } else {
+                    burst(at: p.pos, color: elementColor(p.element), count: 8, speed: 3.5)
+                }
+                projectiles.remove(at: i)
+            } else {
+                projectiles[i] = p
+            }
+            i -= 1
+        }
+    }
+
+    func updateParticles(dt: Float) {
+        for i in particles.indices {
+            particles[i].life -= dt
+            particles[i].pos = particles[i].pos + particles[i].vel * dt
+            particles[i].vel.y -= 5 * dt
+        }
+        particles.removeAll { $0.life <= 0 }
+    }
+
+    func updatePortals() {
+        if portalCooldown > 0 || ridingId != nil { return }
+        let dA = sqrt((playerX - portalAX) * (playerX - portalAX) + (playerZ - portalAZ) * (playerZ - portalAZ))
+        let dB = sqrt((playerX - portalBX) * (playerX - portalBX) + (playerZ - portalBZ) * (playerZ - portalBZ))
+        if dA < 2.4 {
+            playerX = portalBX - 4
+            playerZ = portalBZ
+            jumpOffset = 0
+            vy = 0
+            portalCooldown = 1.2
+            burst(at: playerPosition() + SIMD3<Float>(0, 1.2, 0),
+                  color: SIMD3<Float>(0.6, 0.9, 1.0), count: 16, speed: 4)
+        } else if dB < 2.4 {
+            playerX = portalAX - 4
+            playerZ = portalAZ
+            jumpOffset = 0
+            vy = 0
+            portalCooldown = 1.2
+            burst(at: playerPosition() + SIMD3<Float>(0, 1.2, 0),
+                  color: SIMD3<Float>(0.6, 0.9, 1.0), count: 16, speed: 4)
+        }
+    }
+
+    // MARK: Dynamic mesh building (parts)
+
+    func buildDynamicVertices(into vertices: inout [Vertex]) {
+        buildPlayer(into: &vertices)
+        for e in enemies {
+            buildEnemy(e, into: &vertices)
+        }
+        for p in projectiles {
+            buildProjectile(p, into: &vertices)
+        }
+        for p in particles {
+            let s = max(0.03, p.size * (p.life / max(p.maxLife, 0.001)))
+            addPartBox(center: p.pos, size: SIMD3<Float>(s, s, s), color: p.color, yaw: p.life * 7, into: &vertices)
+        }
+        buildPortals(into: &vertices)
+    }
+
+    func playerLimb(origin: SIMD3<Float>, yaw: Float, hip: SIMD3<Float>, drop: Float,
+                    size: SIMD3<Float>, color: SIMD3<Float>, pitch: Float, into vertices: inout [Vertex]) {
+        let local = hip + rotated(SIMD3<Float>(0, -drop, 0), yaw: 0, pitch: pitch, roll: 0)
+        let world = origin + rotated(local, yaw: yaw, pitch: 0, roll: 0)
+        addPartBox(center: world, size: size, color: color, yaw: yaw, pitch: pitch, into: &vertices)
+    }
+
+    func playerBodyPart(origin: SIMD3<Float>, yaw: Float, local: SIMD3<Float>,
+                        size: SIMD3<Float>, color: SIMD3<Float>, into vertices: inout [Vertex]) {
+        let world = origin + rotated(local, yaw: yaw, pitch: 0, roll: 0)
+        addPartBox(center: world, size: size, color: color, yaw: yaw, into: &vertices)
+    }
+
+    func buildPlayer(into vertices: inout [Vertex]) {
+        let origin = playerPosition()
+        let yaw = playerYaw
+        let legSwing = sin(walkPhase) * 0.55 * moveBlend
+        let bob = sin(elapsed * 2.2) * 0.02 * (1 - moveBlend)
+        let pants = SIMD3<Float>(0.20, 0.24, 0.42)
+        let skin = SIMD3<Float>(0.96, 0.76, 0.58)
+        var shirt = SIMD3<Float>(0.80, 0.24, 0.18)
+        if hurtFlash > 0 {
+            let t = min(1, hurtFlash * 3)
+            shirt = SIMD3<Float>(shirt.x + (1 - shirt.x) * t, shirt.y * (1 - t), shirt.z * (1 - t))
+        }
+        playerLimb(origin: origin, yaw: yaw, hip: SIMD3<Float>(-0.18, 0.62, 0), drop: 0.30,
+                   size: SIMD3<Float>(0.30, 0.60, 0.34), color: pants, pitch: legSwing, into: &vertices)
+        playerLimb(origin: origin, yaw: yaw, hip: SIMD3<Float>(0.18, 0.62, 0), drop: 0.30,
+                   size: SIMD3<Float>(0.30, 0.60, 0.34), color: pants, pitch: -legSwing, into: &vertices)
+        playerBodyPart(origin: origin, yaw: yaw, local: SIMD3<Float>(0, 1.04 + bob, 0),
+                       size: SIMD3<Float>(0.74, 0.84, 0.40), color: shirt, into: &vertices)
+        var rightPitch = legSwing
+        if swingTimer >= 0 {
+            let t = min(1, swingTimer / 0.28)
+            let eased = t * t * (3 - 2 * t)
+            rightPitch = 0.9 - 2.4 * eased
+        }
+        playerLimb(origin: origin, yaw: yaw, hip: SIMD3<Float>(-0.52, 1.38, 0), drop: 0.39,
+                   size: SIMD3<Float>(0.26, 0.78, 0.32), color: shirt, pitch: -legSwing, into: &vertices)
+        playerLimb(origin: origin, yaw: yaw, hip: SIMD3<Float>(0.52, 1.38, 0), drop: 0.39,
+                   size: SIMD3<Float>(0.26, 0.78, 0.32), color: skin, pitch: rightPitch, into: &vertices)
+        // Sword in right hand
+        let handLocal = SIMD3<Float>(0.52, 1.38, 0) + rotated(SIMD3<Float>(0, -0.82, 0.03), yaw: 0, pitch: rightPitch, roll: 0)
+        let handWorld = origin + rotated(handLocal, yaw: yaw, pitch: 0, roll: 0)
+        addPartBox(center: handWorld, size: SIMD3<Float>(0.09, 1.05, 0.20),
+                   color: SIMD3<Float>(0.80, 0.83, 0.88), yaw: yaw, pitch: rightPitch, into: &vertices)
+        // Head, hair, eyes
+        playerBodyPart(origin: origin, yaw: yaw, local: SIMD3<Float>(0, 1.72 + bob, 0),
+                       size: SIMD3<Float>(0.52, 0.52, 0.52), color: skin, into: &vertices)
+        playerBodyPart(origin: origin, yaw: yaw, local: SIMD3<Float>(0, 2.04 + bob, -0.02),
+                       size: SIMD3<Float>(0.56, 0.18, 0.56), color: SIMD3<Float>(0.30, 0.20, 0.12), into: &vertices)
+        let eyeColor = SIMD3<Float>(0.08, 0.08, 0.10)
+        playerBodyPart(origin: origin, yaw: yaw, local: SIMD3<Float>(-0.12, 1.74 + bob, 0.27),
+                       size: SIMD3<Float>(0.09, 0.12, 0.03), color: eyeColor, into: &vertices)
+        playerBodyPart(origin: origin, yaw: yaw, local: SIMD3<Float>(0.12, 1.74 + bob, 0.27),
+                       size: SIMD3<Float>(0.09, 0.12, 0.03), color: eyeColor, into: &vertices)
+    }
+
+    func enemyPart(origin: SIMD3<Float>, facing: Float, fall: Float, scale: Float,
+                   local: SIMD3<Float>, size: SIMD3<Float>, color: SIMD3<Float>,
+                   pitch: Float = 0, roll: Float = 0, into vertices: inout [Vertex]) {
+        let scaledLocal = SIMD3<Float>(local.x * scale, local.y * scale, local.z * scale)
+        let world = origin + rotated(scaledLocal, yaw: facing, pitch: fall, roll: 0)
+        let scaledSize = SIMD3<Float>(size.x * scale, size.y * scale, size.z * scale)
+        addPartBox(center: world, size: scaledSize, color: color,
+                   yaw: facing, pitch: fall + pitch, roll: roll, into: &vertices)
+    }
+
+    func enemyLimb(origin: SIMD3<Float>, facing: Float, fall: Float, scale: Float,
+                   hip: SIMD3<Float>, drop: Float, size: SIMD3<Float>, color: SIMD3<Float>,
+                   pitch: Float, into vertices: inout [Vertex]) {
+        let local = hip + rotated(SIMD3<Float>(0, -drop, 0), yaw: 0, pitch: pitch, roll: 0)
+        enemyPart(origin: origin, facing: facing, fall: fall, scale: scale,
+                  local: local, size: size, color: color, pitch: pitch, into: &vertices)
+    }
+
+    func buildEnemy(_ e: Enemy, into vertices: inout [Vertex]) {
+        let s = e.scale
+        let origin = SIMD3<Float>(e.x, MeshBuilder.heightAt(x: e.x, z: e.z), e.z)
+        let fall = e.deathAnim * Float.pi * 0.48
+        let legSwing = sin(e.walkPhase) * 0.5
+        var torso = e.torsoColor
+        var headCol = SIMD3<Float>(0.94, 0.74, 0.56)
+        if e.hitFlash > 0 {
+            let t = min(1, e.hitFlash * 6)
+            let red = SIMD3<Float>(0.95, 0.35, 0.30)
+            torso = SIMD3<Float>(torso.x + (red.x - torso.x) * t, torso.y + (red.y - torso.y) * t, torso.z + (red.z - torso.z) * t)
+            headCol = SIMD3<Float>(headCol.x + (red.x - headCol.x) * t, headCol.y + (red.y - headCol.y) * t, headCol.z + (red.z - headCol.z) * t)
+        }
+        if e.slowTimer > 0 {
+            let ice = SIMD3<Float>(0.6, 0.85, 1.0)
+            torso = SIMD3<Float>(torso.x + (ice.x - torso.x) * 0.45, torso.y + (ice.y - torso.y) * 0.45, torso.z + (ice.z - torso.z) * 0.45)
+        }
+
+        enemyLimb(origin: origin, facing: e.facing, fall: fall, scale: s,
+                  hip: SIMD3<Float>(-0.18, 0.62, 0), drop: 0.30,
+                  size: SIMD3<Float>(0.30, 0.60, 0.34), color: e.pantsColor, pitch: legSwing, into: &vertices)
+        enemyLimb(origin: origin, facing: e.facing, fall: fall, scale: s,
+                  hip: SIMD3<Float>(0.18, 0.62, 0), drop: 0.30,
+                  size: SIMD3<Float>(0.30, 0.60, 0.34), color: e.pantsColor, pitch: -legSwing, into: &vertices)
+        enemyPart(origin: origin, facing: e.facing, fall: fall, scale: s,
+                  local: SIMD3<Float>(0, 1.04, 0), size: SIMD3<Float>(0.74, 0.84, 0.42),
+                  color: torso, into: &vertices)
+
+        var rightPitch = legSwing
+        if e.swing >= 0 {
+            let t = min(1, e.swing / 0.3)
+            let eased = t * t * (3 - 2 * t)
+            rightPitch = 0.9 - 2.4 * eased
+        }
+        enemyLimb(origin: origin, facing: e.facing, fall: fall, scale: s,
+                  hip: SIMD3<Float>(-0.52, 1.38, 0), drop: 0.39,
+                  size: SIMD3<Float>(0.26, 0.78, 0.32), color: torso, pitch: -legSwing, into: &vertices)
+        enemyLimb(origin: origin, facing: e.facing, fall: fall, scale: s,
+                  hip: SIMD3<Float>(0.52, 1.38, 0), drop: 0.39,
+                  size: SIMD3<Float>(0.26, 0.78, 0.32), color: headCol, pitch: rightPitch, into: &vertices)
+
+        enemyPart(origin: origin, facing: e.facing, fall: fall, scale: s,
+                  local: SIMD3<Float>(0, 1.72, 0), size: SIMD3<Float>(0.52, 0.52, 0.52),
+                  color: headCol, into: &vertices)
+        enemyPart(origin: origin, facing: e.facing, fall: fall, scale: s,
+                  local: SIMD3<Float>(0, 2.0, 0), size: SIMD3<Float>(0.58, 0.16, 0.58),
+                  color: SIMD3<Float>(0.72, 0.2, 0.2), into: &vertices)
+        enemyPart(origin: origin, facing: e.facing, fall: fall, scale: s,
+                  local: SIMD3<Float>(0, 1.85, -0.32), size: SIMD3<Float>(0.2, 0.3, 0.1),
+                  color: SIMD3<Float>(0.72, 0.2, 0.2), roll: 0.4, into: &vertices)
+        let eyeColor = SIMD3<Float>(0.08, 0.08, 0.10)
+        enemyPart(origin: origin, facing: e.facing, fall: fall, scale: s,
+                  local: SIMD3<Float>(-0.12, 1.74, 0.27), size: SIMD3<Float>(0.09, 0.12, 0.03),
+                  color: eyeColor, into: &vertices)
+        enemyPart(origin: origin, facing: e.facing, fall: fall, scale: s,
+                  local: SIMD3<Float>(0.12, 1.74, 0.27), size: SIMD3<Float>(0.09, 0.12, 0.03),
+                  color: eyeColor, into: &vertices)
+
+        if e.isBoss {
+            enemyPart(origin: origin, facing: e.facing, fall: fall, scale: s,
+                      local: SIMD3<Float>(-0.55, 1.55, 0), size: SIMD3<Float>(0.16, 0.5, 0.16),
+                      color: SIMD3<Float>(0.25, 0.22, 0.3), roll: -0.7, into: &vertices)
+            enemyPart(origin: origin, facing: e.facing, fall: fall, scale: s,
+                      local: SIMD3<Float>(0.55, 1.55, 0), size: SIMD3<Float>(0.16, 0.5, 0.16),
+                      color: SIMD3<Float>(0.25, 0.22, 0.3), roll: 0.7, into: &vertices)
+        }
+
+        // HP bar (only when damaged and alive)
+        if e.deadTimer < 0 && e.hp < e.maxHp {
+            let frac = max(0, min(1, e.hp / e.maxHp))
+            enemyPart(origin: origin, facing: e.facing, fall: fall, scale: s,
+                      local: SIMD3<Float>(0, 2.45, 0), size: SIMD3<Float>(1.5, 0.16, 0.06),
+                      color: SIMD3<Float>(0.25, 0.05, 0.05), into: &vertices)
+            if frac > 0.01 {
+                let fgW = 1.5 * frac
+                let fgX = -(1.5 - fgW) * 0.5
+                enemyPart(origin: origin, facing: e.facing, fall: fall, scale: s,
+                          local: SIMD3<Float>(fgX, 2.45, 0.05), size: SIMD3<Float>(fgW, 0.11, 0.06),
+                          color: SIMD3<Float>(0.35, 0.9, 0.4), into: &vertices)
+            }
+        }
+    }
+
+    func buildProjectile(_ p: Projectile, into vertices: inout [Vertex]) {
+        let s = p.size
+        let yawOfVel = atan2(p.vel.x, p.vel.z)
+        if p.kind == 1 {
+            // Anchor bolt
+            addPartBox(center: p.pos, size: SIMD3<Float>(0.34 * s, 0.34 * s, 0.7 * s),
+                       color: SIMD3<Float>(0.55, 0.58, 0.65), yaw: yawOfVel, into: &vertices)
+            let dir = vecNormalized(p.vel)
+            addPartBox(center: p.pos + dir * (0.5 * s), size: SIMD3<Float>(0.2 * s, 0.2 * s, 0.3 * s),
+                       color: SIMD3<Float>(0.75, 0.78, 0.85), yaw: yawOfVel, into: &vertices)
+        } else if p.kind == 2 {
+            // Spear you ride
+            let dir = vecNormalized(p.vel)
+            addPartBox(center: p.pos, size: SIMD3<Float>(0.16 * s, 0.16 * s, 2.4 * s),
+                       color: SIMD3<Float>(0.55, 0.38, 0.22), yaw: yawOfVel, into: &vertices)
+            addPartBox(center: p.pos + dir * (1.35 * s), size: SIMD3<Float>(0.22 * s, 0.22 * s, 0.5 * s),
+                       color: SIMD3<Float>(0.80, 0.83, 0.88), yaw: yawOfVel, into: &vertices)
+            addPartBox(center: p.pos - dir * (1.15 * s), size: SIMD3<Float>(0.55 * s, 0.08 * s, 0.35 * s),
+                       color: elementColor(p.element), yaw: yawOfVel, into: &vertices)
+        } else {
+            let col = elementColor(p.element)
+            let spin = elapsed * 9 + Float(p.id)
+            addPartBox(center: p.pos, size: SIMD3<Float>(0.5 * s, 0.5 * s, 0.5 * s),
+                       color: col, yaw: spin, into: &vertices)
+            let inner = SIMD3<Float>(col.x + (1 - col.x) * 0.5, col.y + (1 - col.y) * 0.5, col.z + (1 - col.z) * 0.5)
+            addPartBox(center: p.pos, size: SIMD3<Float>(0.28 * s, 0.28 * s, 0.28 * s),
+                       color: inner, yaw: -spin, into: &vertices)
+        }
+    }
+
+    func buildPortals(into vertices: inout [Vertex]) {
+        let portals: [(Float, Float, Float)] = [(portalAX, portalAZ, 0), (portalBX, portalBZ, 2.0)]
+        for (px, pz, phase) in portals {
+            let gy = MeshBuilder.heightAt(x: px, z: pz)
+            let cy = gy + 1.7
+            for i in 0..<10 {
+                let a = elapsed * 1.5 + Float(i) * 0.628 + phase
+                let pos = SIMD3<Float>(px + cos(a) * 1.9, cy + sin(a * 1.3) * 0.15, pz + sin(a) * 1.9)
+                let col: SIMD3<Float> = i % 2 == 0 ? SIMD3<Float>(0.4, 0.85, 1.0) : SIMD3<Float>(1.0, 0.85, 0.4)
+                addPartBox(center: pos, size: SIMD3<Float>(0.3, 0.3, 0.3), color: col, yaw: a, into: &vertices)
+            }
+            addPartBox(center: SIMD3<Float>(px, gy + 4.5, pz), size: SIMD3<Float>(0.45, 9, 0.45),
+                       color: SIMD3<Float>(0.65, 0.9, 1.0), into: &vertices)
+            addPartBox(center: SIMD3<Float>(px, gy + 0.2, pz), size: SIMD3<Float>(2.6, 0.4, 2.6),
+                       color: SIMD3<Float>(0.55, 0.53, 0.5), yaw: elapsed * 0.3, into: &vertices)
+        }
+    }
+}

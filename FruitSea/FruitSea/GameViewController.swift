@@ -1,9 +1,39 @@
 import MetalKit
 import UIKit
 
-final class GameViewController: UIViewController {
+final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
     private var renderer: Renderer?
-    private var metalView: MTKView?
+    private var hudView: HUDView!
+
+    // Joystick
+    private let joyBase = UIView()
+    private let joyKnob = UIView()
+    private var joystickTouch: UITouch?
+    private var joystickBaseCenter: CGPoint = .zero
+    private let joyRadius: CGFloat = 55
+
+    // Buttons
+    private var attackButton: UIButton!
+    private var abilityButton: UIButton!
+    private var cycleButton: UIButton!
+    private var jumpButton: UIButton!
+    private var dashButton: UIButton!
+    private var adminButton: UIButton!
+    private var constructButton: UIButton!
+    private let abilityNameLabel = UILabel()
+
+    private var adminPanel: AdminPanelView?
+    private var constructorPanel: AbilityConstructorView?
+
+    private enum AbilityChoice {
+        case fire
+        case anchor
+        case spear
+        case custom(Int)
+    }
+    private var abilityChoices: [AbilityChoice] = [.fire, .anchor, .spear]
+    private var abilityIndex: Int = 0
+    private var lastCustomsCount: Int = -1
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -20,16 +50,309 @@ final class GameViewController: UIViewController {
         let renderer = Renderer(device: device)
         metalView.delegate = renderer
         self.renderer = renderer
-        self.metalView = metalView
         view.addSubview(metalView)
 
+        // Camera pan (right side of the screen only)
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        pan.delegate = self
         metalView.addGestureRecognizer(pan)
+
+        // HUD
+        hudView = HUDView(frame: view.bounds)
+        hudView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(hudView)
+
+        // Joystick visuals
+        joyBase.backgroundColor = UIColor(white: 1, alpha: 0.10)
+        joyBase.layer.cornerRadius = 60
+        joyBase.layer.borderWidth = 2
+        joyBase.layer.borderColor = UIColor.white.withAlphaComponent(0.4).cgColor
+        joyBase.frame = CGRect(x: 0, y: 0, width: 120, height: 120)
+        joyBase.isUserInteractionEnabled = false
+        view.addSubview(joyBase)
+
+        joyKnob.backgroundColor = UIColor(white: 1, alpha: 0.35)
+        joyKnob.layer.cornerRadius = 26
+        joyKnob.frame = CGRect(x: 0, y: 0, width: 52, height: 52)
+        joyKnob.isUserInteractionEnabled = false
+        view.addSubview(joyKnob)
+
+        // Action buttons
+        attackButton = makeRoundButton(title: "⚔️", size: 74)
+        attackButton.addTarget(self, action: #selector(pressAttack), for: .touchUpInside)
+        view.addSubview(attackButton)
+
+        abilityButton = makeRoundButton(title: "🔥", size: 66)
+        abilityButton.addTarget(self, action: #selector(pressAbility), for: .touchUpInside)
+        view.addSubview(abilityButton)
+
+        cycleButton = makeRoundButton(title: "🔄", size: 40)
+        cycleButton.addTarget(self, action: #selector(cycleAbility), for: .touchUpInside)
+        view.addSubview(cycleButton)
+
+        jumpButton = makeRoundButton(title: "⬆", size: 58)
+        jumpButton.addTarget(self, action: #selector(pressJump), for: .touchUpInside)
+        view.addSubview(jumpButton)
+
+        dashButton = makeRoundButton(title: "💨", size: 58)
+        dashButton.addTarget(self, action: #selector(pressDash), for: .touchUpInside)
+        view.addSubview(dashButton)
+
+        abilityNameLabel.textColor = .white
+        abilityNameLabel.font = UIFont.boldSystemFont(ofSize: 12)
+        abilityNameLabel.textAlignment = .right
+        abilityNameLabel.shadowColor = UIColor.black.withAlphaComponent(0.7)
+        abilityNameLabel.shadowOffset = CGSize(width: 1, height: 1)
+        view.addSubview(abilityNameLabel)
+
+        adminButton = makePillButton(title: "⚙ АДМИН")
+        adminButton.addTarget(self, action: #selector(toggleAdmin), for: .touchUpInside)
+        view.addSubview(adminButton)
+
+        constructButton = makePillButton(title: "✨ СВОЯ СИЛА")
+        constructButton.addTarget(self, action: #selector(toggleConstructor), for: .touchUpInside)
+        view.addSubview(constructButton)
+
+        refreshAbilities()
+
+        Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
+            guard let self = self, let game = self.renderer?.game else { return }
+            self.hudView.update(
+                stats: game.stats,
+                hp: game.hp,
+                maxHp: game.maxPlayerHp(),
+                quest: game.questDescription(),
+                hurt: min(1, game.hurtFlash * 3)
+            )
+            if game.customs.count != self.lastCustomsCount {
+                self.lastCustomsCount = game.customs.count
+                self.refreshAbilities()
+            }
+        }
     }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let w = view.bounds.width
+        let h = view.bounds.height
+        let safeTop = view.safeAreaInsets.top
+
+        attackButton.center = CGPoint(x: w - 64, y: h - 124)
+        abilityButton.center = CGPoint(x: w - 64, y: h - 214)
+        cycleButton.center = CGPoint(x: w - 64, y: h - 272)
+        jumpButton.center = CGPoint(x: w - 148, y: h - 76)
+        dashButton.center = CGPoint(x: w - 148, y: h - 164)
+        abilityNameLabel.frame = CGRect(x: w - 220, y: h - 306, width: 150, height: 18)
+
+        adminButton.frame = CGRect(x: w - 118, y: safeTop + 10, width: 104, height: 34)
+        constructButton.frame = CGRect(x: w - 142, y: safeTop + 52, width: 128, height: 34)
+
+        if joystickTouch == nil {
+            positionJoystickDefault()
+        }
+    }
+
+    // MARK: Joystick
+
+    private func defaultJoyCenter() -> CGPoint {
+        CGPoint(x: 92, y: view.bounds.height - 120)
+    }
+
+    private func positionJoystickDefault() {
+        let center = defaultJoyCenter()
+        joystickBaseCenter = center
+        joyBase.center = center
+        joyKnob.center = center
+        joyBase.alpha = 0.35
+        joyKnob.alpha = 0.5
+    }
+
+    private func resetJoystick() {
+        joystickTouch = nil
+        renderer?.input.stickX = 0
+        renderer?.input.stickY = 0
+        positionJoystickDefault()
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard joystickTouch == nil, let touch = touches.first else { return }
+        let loc = touch.location(in: view)
+        guard loc.x < view.bounds.width * 0.45 else { return }
+        joystickTouch = touch
+        joystickBaseCenter = loc
+        joyBase.center = loc
+        joyKnob.center = loc
+        joyBase.alpha = 0.85
+        joyKnob.alpha = 0.95
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let active = joystickTouch, touches.contains(active) else { return }
+        let loc = active.location(in: view)
+        var dx = loc.x - joystickBaseCenter.x
+        var dy = loc.y - joystickBaseCenter.y
+        let len = sqrt(dx * dx + dy * dy)
+        if len > joyRadius {
+            dx = dx / len * joyRadius
+            dy = dy / len * joyRadius
+        }
+        joyKnob.center = CGPoint(x: joystickBaseCenter.x + dx, y: joystickBaseCenter.y + dy)
+        renderer?.input.stickX = Float(dx / joyRadius)
+        renderer?.input.stickY = Float(dy / joyRadius)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let active = joystickTouch, touches.contains(active) {
+            resetJoystick()
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let active = joystickTouch, touches.contains(active) {
+            resetJoystick()
+        }
+    }
+
+    // MARK: Camera
 
     @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
         let translation = gesture.translation(in: view)
-        renderer?.addCameraDelta(dx: Float(translation.x), dy: Float(translation.y))
+        renderer?.input.cameraDX += Float(translation.x)
+        renderer?.input.cameraDY += Float(translation.y)
         gesture.setTranslation(.zero, in: view)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        let loc = touch.location(in: view)
+        return loc.x > view.bounds.width * 0.45
+    }
+
+    // MARK: Buttons
+
+    private func makeRoundButton(title: String, size: CGFloat) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setTitle(title, for: .normal)
+        button.titleLabel?.font = UIFont.systemFont(ofSize: size * 0.42, weight: .bold)
+        button.setTitleColor(.white, for: .normal)
+        button.backgroundColor = UIColor(white: 1, alpha: 0.16)
+        button.layer.cornerRadius = size / 2
+        button.layer.borderWidth = 1.5
+        button.layer.borderColor = UIColor.white.withAlphaComponent(0.55).cgColor
+        button.frame = CGRect(x: 0, y: 0, width: size, height: size)
+        return button
+    }
+
+    private func makePillButton(title: String) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setTitle(title, for: .normal)
+        button.titleLabel?.font = UIFont.boldSystemFont(ofSize: 13)
+        button.setTitleColor(.white, for: .normal)
+        button.backgroundColor = UIColor(white: 0, alpha: 0.35)
+        button.layer.cornerRadius = 17
+        button.layer.borderWidth = 1
+        button.layer.borderColor = UIColor.white.withAlphaComponent(0.4).cgColor
+        return button
+    }
+
+    @objc private func pressAttack() {
+        renderer?.input.attackQueued = true
+    }
+
+    @objc private func pressJump() {
+        renderer?.input.jumpQueued = true
+    }
+
+    @objc private func pressDash() {
+        renderer?.game.tryDash()
+    }
+
+    @objc private func cycleAbility() {
+        if abilityChoices.isEmpty { return }
+        abilityIndex = (abilityIndex + 1) % abilityChoices.count
+        updateAbilityButton()
+    }
+
+    @objc private func pressAbility() {
+        guard let game = renderer?.game, abilityChoices.indices.contains(abilityIndex) else { return }
+        switch abilityChoices[abilityIndex] {
+        case .fire:
+            game.castFireball()
+        case .anchor:
+            game.castAnchorDefault()
+        case .spear:
+            game.castSpearDefault()
+        case .custom(let i):
+            if game.customs.indices.contains(i) {
+                game.castCustom(game.customs[i])
+            }
+        }
+    }
+
+    private func refreshAbilities() {
+        var choices: [AbilityChoice] = [.fire, .anchor, .spear]
+        if let game = renderer?.game {
+            for i in game.customs.indices {
+                choices.append(.custom(i))
+            }
+        }
+        abilityChoices = choices
+        if abilityIndex >= choices.count {
+            abilityIndex = 0
+        }
+        lastCustomsCount = renderer?.game.customs.count ?? 0
+        updateAbilityButton()
+    }
+
+    private func updateAbilityButton() {
+        guard abilityChoices.indices.contains(abilityIndex) else { return }
+        switch abilityChoices[abilityIndex] {
+        case .fire:
+            abilityButton.setTitle("🔥", for: .normal)
+            abilityNameLabel.text = "Огненный шар"
+        case .anchor:
+            abilityButton.setTitle("⚓", for: .normal)
+            abilityNameLabel.text = "Якорь"
+        case .spear:
+            abilityButton.setTitle("🚀", for: .normal)
+            abilityNameLabel.text = "Копьё-ракета"
+        case .custom(let i):
+            abilityButton.setTitle("✨", for: .normal)
+            if let game = renderer?.game, game.customs.indices.contains(i) {
+                abilityNameLabel.text = game.customs[i].name
+            } else {
+                abilityNameLabel.text = "Своя сила"
+            }
+        }
+    }
+
+    // MARK: Panels
+
+    @objc private func toggleAdmin() {
+        if let panel = adminPanel {
+            panel.removeFromSuperview()
+            adminPanel = nil
+        } else if let game = renderer?.game {
+            let panel = AdminPanelView(game: game)
+            panel.frame = view.bounds
+            panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(panel)
+            adminPanel = panel
+        }
+    }
+
+    @objc private func toggleConstructor() {
+        if let panel = constructorPanel {
+            panel.removeFromSuperview()
+            constructorPanel = nil
+        } else if let game = renderer?.game {
+            let panel = AbilityConstructorView(game: game)
+            panel.frame = view.bounds
+            panel.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            panel.onSaved = { [weak self] in
+                self?.refreshAbilities()
+            }
+            view.addSubview(panel)
+            constructorPanel = panel
+        }
     }
 }
