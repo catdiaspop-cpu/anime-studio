@@ -98,6 +98,8 @@ final class Renderer: NSObject, MTKViewDelegate {
     let input = InputState()
     private var dynamicBuffer: MTLBuffer
     private var dynamicCapacity = 120000
+    private var reusableDynamicVertices: [Vertex] = []
+    private var reusableUniforms: [Float] = [Float](repeating: 0, count: 36)
     private var lastTimestamp: Double = 0
 
     private var yaw: Float = 0.7
@@ -186,9 +188,12 @@ final class Renderer: NSObject, MTKViewDelegate {
         lastTimestamp = now
         game.update(dt: dt, input: input)
 
-        var dynamicVertices: [Vertex] = []
-        dynamicVertices.reserveCapacity(8192)
-        game.buildDynamicVertices(into: &dynamicVertices)
+        reusableDynamicVertices.removeAll(keepingCapacity: true)
+        if reusableDynamicVertices.capacity < 8192 {
+            reusableDynamicVertices.reserveCapacity(8192)
+        }
+        game.buildDynamicVertices(into: &reusableDynamicVertices)
+        let dynamicVertices = reusableDynamicVertices
         if dynamicVertices.count > dynamicCapacity {
             dynamicCapacity = max(dynamicVertices.count, dynamicCapacity * 2)
             dynamicBuffer = device.makeBuffer(
@@ -213,18 +218,17 @@ final class Renderer: NSObject, MTKViewDelegate {
         let viewMatrix = Mat4.lookAt(eye: eye, center: game.cameraTarget(), up: SIMD3<Float>(0, 1, 0))
         let mvp = Mat4.multiply(projection, viewMatrix)
 
-        var uniforms = [Float](repeating: 0, count: 36)
-        uniforms.replaceSubrange(0..<16, with: mvp)
-        uniforms.replaceSubrange(16..<32, with: Mat4.identity)
-        uniforms[32] = eye.x
-        uniforms[33] = eye.y
-        uniforms[34] = eye.z
-        uniforms[35] = 0
-        uniforms.withUnsafeBytes { source in
+        reusableUniforms.replaceSubrange(0..<16, with: mvp)
+        reusableUniforms.replaceSubrange(16..<32, with: Mat4.identity)
+        reusableUniforms[32] = eye.x
+        reusableUniforms[33] = eye.y
+        reusableUniforms[34] = eye.z
+        reusableUniforms[35] = 0
+        reusableUniforms.withUnsafeBytes { source in
             if let baseAddress = source.baseAddress {
                 uniformBuffer.contents().copyMemory(
                     from: baseAddress,
-                    byteCount: uniforms.count * MemoryLayout<Float>.size
+                    byteCount: reusableUniforms.count * MemoryLayout<Float>.size
                 )
             }
         }
@@ -288,7 +292,9 @@ enum MeshBuilder {
                              peak: Float, sigma: Float, fallStart: Float, fallEnd: Float) -> Float {
         let dx = x - centerX
         let dz = z - centerZ
-        let r = sqrt(dx * dx + dz * dz)
+        let r2 = dx * dx + dz * dz
+        if r2 >= fallEnd * fallEnd { return -1.8 }
+        let r = sqrt(r2)
         var h = peak * exp(-(r * r) / (2 * sigma * sigma))
         h += 0.5 * sin(x * 0.33) * cos(z * 0.29)
         let fall = smoothstep(fallStart, fallEnd, r)

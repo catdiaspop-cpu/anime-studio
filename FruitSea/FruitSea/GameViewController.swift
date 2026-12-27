@@ -34,11 +34,16 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         case rain
         case wave
         case burst
+        case fan
+        case shield
+        case nova
         case custom(Int)
     }
     private var abilityChoices: [AbilityChoice] = [.fire, .anchor, .spear]
     private var abilityIndex: Int = 0
     private var lastCustomsCount: Int = -1
+    private var lastCustomsSignature: String = ""
+    private var restoredAbilityIndex: Bool = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -89,6 +94,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
 
         abilityButton = makeRoundButton(title: "🔥", size: 66)
         abilityButton.addTarget(self, action: #selector(pressAbility), for: .touchUpInside)
+        abilityButton.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(editCurrentAbility(_:))))
         view.addSubview(abilityButton)
 
         cycleButton = makeRoundButton(title: "🔄", size: 40)
@@ -108,9 +114,11 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         view.addSubview(aimButton)
 
         crosshairLabel = UILabel()
-        crosshairLabel.text = "+"
-        crosshairLabel.font = UIFont.boldSystemFont(ofSize: 34)
-        crosshairLabel.textColor = UIColor.white.withAlphaComponent(0.85)
+        crosshairLabel.text = "●"
+        crosshairLabel.font = UIFont.boldSystemFont(ofSize: 17)
+        crosshairLabel.textColor = UIColor.white.withAlphaComponent(0.9)
+        crosshairLabel.shadowColor = UIColor.black.withAlphaComponent(0.65)
+        crosshairLabel.shadowOffset = CGSize(width: 1, height: 1)
         crosshairLabel.textAlignment = .center
         crosshairLabel.isHidden = true
         crosshairLabel.isUserInteractionEnabled = false
@@ -146,8 +154,8 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
             self.crosshairLabel.isHidden = !game.aimMode
             self.abilityButton.alpha = game.castCooldown > 0 ? 0.55 : 1
             self.dashButton.alpha = game.dashCooldown > 0 ? 0.55 : 1
-            if game.customs.count != self.lastCustomsCount {
-                self.lastCustomsCount = game.customs.count
+            let sig = self.customsSignature()
+            if sig != self.lastCustomsSignature {
                 self.refreshAbilities()
             }
         }
@@ -165,7 +173,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         jumpButton.center = CGPoint(x: w - 148, y: h - 76)
         dashButton.center = CGPoint(x: w - 148, y: h - 164)
         aimButton.center = CGPoint(x: w - 148, y: h - 252)
-        crosshairLabel.frame = CGRect(x: w / 2 - 20, y: h / 2 - 55, width: 40, height: 40)
+        crosshairLabel.frame = CGRect(x: w / 2 - 10, y: h / 2 - 10, width: 20, height: 20)
         abilityNameLabel.frame = CGRect(x: w - 220, y: h - 306, width: 150, height: 18)
 
         adminButton.frame = CGRect(x: w - 118, y: safeTop + 10, width: 104, height: 34)
@@ -293,6 +301,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
     @objc private func cycleAbility() {
         if abilityChoices.isEmpty { return }
         abilityIndex = (abilityIndex + 1) % abilityChoices.count
+        UserDefaults.standard.set(abilityIndex, forKey: "fruitsea_ability_index_v1")
         updateAbilityButton()
     }
 
@@ -311,6 +320,12 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
             game.castWaveDefault()
         case .burst:
             game.castBurstDefault()
+        case .fan:
+            game.castFanDefault()
+        case .shield:
+            game.castShieldDefault()
+        case .nova:
+            game.castNovaDefault()
         case .custom(let i):
             if game.customs.indices.contains(i) {
                 game.castCustom(game.customs[i])
@@ -319,17 +334,24 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     private func refreshAbilities() {
-        var choices: [AbilityChoice] = [.fire, .anchor, .spear, .rain, .wave, .burst]
+        var choices: [AbilityChoice] = [.fire, .anchor, .spear, .rain, .wave, .burst, .fan, .shield, .nova]
         if let game = renderer?.game {
             for i in game.customs.indices {
                 choices.append(.custom(i))
             }
         }
         abilityChoices = choices
-        if abilityIndex >= choices.count {
+        if !restoredAbilityIndex {
+            restoredAbilityIndex = true
+            let saved = UserDefaults.standard.integer(forKey: "fruitsea_ability_index_v1")
+            if choices.indices.contains(saved) {
+                abilityIndex = saved
+            }
+        } else if abilityIndex >= choices.count {
             abilityIndex = 0
         }
         lastCustomsCount = renderer?.game.customs.count ?? 0
+        lastCustomsSignature = customsSignature()
         updateAbilityButton()
     }
 
@@ -354,6 +376,15 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         case .burst:
             abilityButton.setTitle("💥", for: .normal)
             abilityNameLabel.text = "Рывок + лечение"
+        case .fan:
+            abilityButton.setTitle("✳️", for: .normal)
+            abilityNameLabel.text = "Веер снарядов"
+        case .shield:
+            abilityButton.setTitle("🛡️", for: .normal)
+            abilityNameLabel.text = "Щит"
+        case .nova:
+            abilityButton.setTitle("❄️", for: .normal)
+            abilityNameLabel.text = "Ледяная нова"
         case .custom(let i):
             abilityButton.setTitle("✨", for: .normal)
             if let game = renderer?.game, game.customs.indices.contains(i) {
@@ -361,6 +392,9 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
             } else {
                 abilityNameLabel.text = "Своя сила"
             }
+        }
+        if abilityChoices.count > 1 {
+            abilityNameLabel.text = "\(abilityIndex + 1)/\(abilityChoices.count) · " + (abilityNameLabel.text ?? "")
         }
     }
 
@@ -387,15 +421,56 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         if let panel = constructorPanel {
             panel.removeFromSuperview()
             constructorPanel = nil
-        } else if let game = renderer?.game {
-            let panel = AbilityConstructorView(game: game)
-            panel.frame = view.bounds
-            panel.autoresizingMask = UIView.AutoresizingMask([.flexibleWidth, .flexibleHeight])
-            panel.onSaved = { [weak self] in
-                self?.refreshAbilities()
-            }
-            view.addSubview(panel)
-            constructorPanel = panel
+        } else {
+            presentConstructor(editIndex: nil)
         }
+    }
+
+    @objc private func editCurrentAbility(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, constructorPanel == nil else { return }
+        presentConstructor(editIndex: currentCustomIndex())
+    }
+
+    private func currentCustomIndex() -> Int? {
+        guard abilityChoices.indices.contains(abilityIndex) else { return nil }
+        if case .custom(let i) = abilityChoices[abilityIndex] {
+            return i
+        }
+        return nil
+    }
+
+    private func presentConstructor(editIndex: Int?) {
+        guard let game = renderer?.game else { return }
+        let panel = AbilityConstructorView(game: game)
+        panel.frame = view.bounds
+        panel.autoresizingMask = UIView.AutoresizingMask([.flexibleWidth, .flexibleHeight])
+        panel.onSaved = { [weak self] savedIndex in
+            guard let self = self else { return }
+            self.refreshAbilities()
+            if let savedIndex = savedIndex {
+                self.selectCustom(at: savedIndex)
+            }
+        }
+        view.addSubview(panel)
+        constructorPanel = panel
+        if let editIndex = editIndex {
+            panel.showAbility(at: editIndex)
+        }
+    }
+
+    private func selectCustom(at customIndex: Int) {
+        for (pos, choice) in abilityChoices.enumerated() {
+            if case .custom(let i) = choice, i == customIndex {
+                abilityIndex = pos
+                UserDefaults.standard.set(abilityIndex, forKey: "fruitsea_ability_index_v1")
+                updateAbilityButton()
+                break
+            }
+        }
+    }
+
+    private func customsSignature() -> String {
+        guard let game = renderer?.game else { return "" }
+        return game.customs.map { "\($0.name)|\($0.element)|\($0.size)|\($0.blocks.count)" }.joined(separator: "/")
     }
 }

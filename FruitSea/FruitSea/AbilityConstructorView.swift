@@ -2,15 +2,19 @@ import UIKit
 
 /// Универсальный конструктор способностей: способность = программа из блоков
 /// с логикой (циклы, условия, паузы). Блоков можно добавлять сколько угодно,
-/// переставлять и удалять. Движок исполняет программу по шагам сверху вниз.
+/// переставлять, дублировать и удалять. Можно создавать несколько способностей,
+/// редактировать, дублировать и удалять уже сохранённые (библиотека сверху).
+/// Движок исполняет программу по шагам сверху вниз.
 final class AbilityConstructorView: UIView {
-    var onSaved: (() -> Void)?
+    /// Вызывается после сохранения/удаления: индекс сохранённой способности (или nil).
+    var onSaved: ((Int?) -> Void)?
 
     private let game: Game
     private let card = UIView()
     private let scroll = UIScrollView()
     private let content = UIView()
     private let bottomBar = UIView()
+    private var titleLabel: UILabel!
     private let nameField = UITextField()
     private let elementSeg = UISegmentedControl(items: ["🔥 Огонь", "❄️ Лёд", "⚡ Молния", "🌑 Тьма"])
     private var sizeSlider: UISlider!
@@ -20,7 +24,13 @@ final class AbilityConstructorView: UIView {
     private var testButton: UIButton!
     private var saveButton: UIButton!
 
+    private let libraryScroll = UIScrollView()
+    private let modeLabel = UILabel()
+    private var duplicateButton: UIButton!
+    private var deleteAbilityButton: UIButton!
+
     private var draftBlocks: [AbilityBlock] = []
+    private var editingIndex: Int?
     private var stackTopY: CGFloat = 0
 
     private struct BlockMeta {
@@ -56,7 +66,10 @@ final class AbilityConstructorView: UIView {
         BlockMeta(name: "⚡ Рывок", p1Title: "Сила", p1Min: 1, p1Max: 30, p1Def: 12, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: true, needsP2: false),
         BlockMeta(name: "🌀 Поле урона", p1Title: "Радиус", p1Min: 1, p1Max: 12, p1Def: 4, p2Title: "Урон/сек", p2Min: 1, p2Max: 60, p2Def: 15, needsP1: true, needsP2: true),
         BlockMeta(name: "🌀 Телепорт", p1Title: "", p1Min: 0, p1Max: 1, p1Def: 0, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: false, needsP2: false),
-        BlockMeta(name: "🦘 Прыжок", p1Title: "Сила", p1Min: 4, p1Max: 30, p1Def: 14, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: true, needsP2: false)
+        BlockMeta(name: "🦘 Прыжок", p1Title: "Сила", p1Min: 4, p1Max: 30, p1Def: 14, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: true, needsP2: false),
+        BlockMeta(name: "✳️ Веер", p1Title: "Снарядов", p1Min: 1, p1Max: 9, p1Def: 5, p2Title: "Урон", p2Min: 1, p2Max: 120, p2Def: 20, needsP1: true, needsP2: true),
+        BlockMeta(name: "🛡 Щит", p1Title: "Секунды", p1Min: 1, p1Max: 8, p1Def: 3, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: true, needsP2: false),
+        BlockMeta(name: "❄️ Нова", p1Title: "Радиус", p1Min: 2, p1Max: 20, p1Def: 8, p2Title: "Замедление, с", p2Min: 0.5, p2Max: 5, p2Def: 2, needsP1: true, needsP2: true)
     ]
 
     init(game: Game) {
@@ -69,6 +82,11 @@ final class AbilityConstructorView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// Открыть конструктор сразу на редактировании существующей способности.
+    func showAbility(at index: Int) {
+        loadAbility(index)
+    }
+
     private func setup() {
         backgroundColor = UIColor.black.withAlphaComponent(0.6)
         card.backgroundColor = UIColor(red: 0.09, green: 0.10, blue: 0.14, alpha: 1)
@@ -77,12 +95,12 @@ final class AbilityConstructorView: UIView {
         card.layer.borderColor = UIColor.white.withAlphaComponent(0.25).cgColor
         addSubview(card)
 
-        let title = UILabel()
-        title.text = "✨ КОНСТРУКТОР СПОСОБНОСТЕЙ"
-        title.textColor = .white
-        title.font = UIFont.boldSystemFont(ofSize: 17)
-        title.frame = CGRect(x: 16, y: 12, width: 280, height: 26)
-        card.addSubview(title)
+        titleLabel = UILabel()
+        titleLabel.text = "✨ КОНСТРУКТОР СПОСОБНОСТЕЙ"
+        titleLabel.textColor = .white
+        titleLabel.font = UIFont.boldSystemFont(ofSize: 17)
+        titleLabel.frame = CGRect(x: 16, y: 12, width: 280, height: 26)
+        card.addSubview(titleLabel)
 
         let closeButton = UIButton(type: .system)
         closeButton.setTitle("✕", for: .normal)
@@ -97,12 +115,12 @@ final class AbilityConstructorView: UIView {
         bottomBar.backgroundColor = UIColor(white: 1, alpha: 0.06)
         card.addSubview(bottomBar)
 
-        costLabel.font = UIFont.boldSystemFont(ofSize: 14)
+        costLabel.font = UIFont.boldSystemFont(ofSize: 13)
         bottomBar.addSubview(costLabel)
 
         testButton = makeBottomButton(title: "🧪 ТЕСТ", color: UIColor(red: 0.85, green: 0.55, blue: 0.15, alpha: 1))
         testButton.addAction(UIAction { [weak self] _ in
-            guard let self = self else { return }
+            guard let self = self, !self.draftBlocks.isEmpty else { return }
             self.game.castCustom(self.buildDef())
             self.removeFromSuperview()
         }, for: .touchUpInside)
@@ -110,17 +128,8 @@ final class AbilityConstructorView: UIView {
 
         saveButton = makeBottomButton(title: "✨ СОХРАНИТЬ", color: UIColor(red: 0.20, green: 0.65, blue: 0.35, alpha: 1))
         saveButton.addAction(UIAction { [weak self] _ in
-            guard let self = self else { return }
-            let def = self.buildDef()
-            if let index = self.game.customs.firstIndex(where: { $0.name == def.name }) {
-                self.game.customs[index] = def
-            } else {
-                self.game.customs.append(def)
-            }
-            self.game.checkQuests()
-            self.game.saveAll()
-            self.onSaved?()
-            self.removeFromSuperview()
+            // Сохраняем и остаёмся в конструкторе: можно сразу править/дублировать дальше.
+            _ = self?.saveDraft(asNew: false)
         }, for: .touchUpInside)
         bottomBar.addSubview(saveButton)
 
@@ -130,13 +139,47 @@ final class AbilityConstructorView: UIView {
         scroll.addSubview(content)
 
         var y: CGFloat = 8
+
+        // Библиотека своих способностей: новая + все сохранённые (листается вбок).
+        addSectionLabel("📚 ТВОИ СПОСОБНОСТИ — нажми, чтобы редактировать", y: &y, in: content)
+        libraryScroll.frame = CGRect(x: 16, y: y, width: 308, height: 42)
+        libraryScroll.showsHorizontalScrollIndicator = false
+        libraryScroll.alwaysBounceHorizontal = true
+        content.addSubview(libraryScroll)
+        y += 50
+
+        duplicateButton = makePaletteButton(title: "⧉ Дублировать")
+        duplicateButton.frame = CGRect(x: 16, y: y, width: 148, height: 34)
+        duplicateButton.addAction(UIAction { [weak self] _ in
+            self?.duplicateCurrentAbility()
+        }, for: .touchUpInside)
+        content.addSubview(duplicateButton)
+
+        deleteAbilityButton = makePaletteButton(title: "🗑 Удалить")
+        deleteAbilityButton.setTitleColor(UIColor.systemRed, for: .normal)
+        deleteAbilityButton.frame = CGRect(x: 176, y: y, width: 148, height: 34)
+        deleteAbilityButton.addAction(UIAction { [weak self] _ in
+            self?.deleteCurrentAbility()
+        }, for: .touchUpInside)
+        content.addSubview(deleteAbilityButton)
+        y += 42
+
+        modeLabel.textColor = UIColor(white: 1, alpha: 0.65)
+        modeLabel.font = UIFont.systemFont(ofSize: 12)
+        modeLabel.frame = CGRect(x: 16, y: y, width: 308, height: 20)
+        content.addSubview(modeLabel)
+        y += 24
+
         nameField.placeholder = "Название силы"
         nameField.text = "Моя сила"
         nameField.textColor = .white
         nameField.backgroundColor = UIColor(white: 1, alpha: 0.12)
         nameField.layer.cornerRadius = 8
         nameField.font = UIFont.systemFont(ofSize: 16)
+        nameField.returnKeyType = .done
         nameField.frame = CGRect(x: 16, y: y, width: 308, height: 40)
+        nameField.addAction(UIAction { [weak self] _ in self?.updateModeUI() }, for: .editingChanged)
+        nameField.addAction(UIAction { [weak self] _ in self?.nameField.resignFirstResponder() }, for: .editingDidEndOnExit)
         content.addSubview(nameField)
         y += 52
 
@@ -153,38 +196,65 @@ final class AbilityConstructorView: UIView {
             onChange: { [weak self] in self?.updateCost() }
         )
 
-        addSectionLabel("➕ БЛОКИ — нажми, чтобы добавить в программу", y: &y, in: content)
-        let paletteY = y
+        // Готовые шаблоны программ — один тап загружает программу в редактор.
+        addSectionLabel("🧪 ШАБЛОНЫ — готовые программы", y: &y, in: content)
+        let templateScroll = UIScrollView()
+        templateScroll.frame = CGRect(x: 16, y: y, width: 308, height: 40)
+        templateScroll.showsHorizontalScrollIndicator = false
+        templateScroll.alwaysBounceHorizontal = true
+        content.addSubview(templateScroll)
+        let templates: [(String, CGFloat)] = [
+            ("🧪 Очередь", 112),
+            ("⚓ Якорь-лёт", 138),
+            ("🌧️ Умный дождь", 158),
+            ("🧲 Маг", 104)
+        ]
+        var tx: CGFloat = 0
+        for (idx, item) in templates.enumerated() {
+            let btn = makePaletteButton(title: item.0)
+            btn.frame = CGRect(x: tx, y: 2, width: item.1, height: 36)
+            btn.addAction(UIAction { [weak self] _ in
+                self?.loadTemplate(idx)
+            }, for: .touchUpInside)
+            templateScroll.addSubview(btn)
+            tx += item.1 + 10
+        }
+        templateScroll.contentSize = CGSize(width: tx + 6, height: 40)
+        y += 48
+
+        // Палитра блоков: горизонтальная лента (листается вбок), программа сразу под ней.
+        addSectionLabel("➕ БЛОКИ — листай → и нажимай, чтобы добавить", y: &y, in: content)
+        let paletteScroll = UIScrollView()
+        paletteScroll.frame = CGRect(x: 16, y: y, width: 308, height: 42)
+        paletteScroll.showsHorizontalScrollIndicator = false
+        paletteScroll.alwaysBounceHorizontal = true
+        content.addSubview(paletteScroll)
+        var px: CGFloat = 0
         for (idx, meta) in metas.enumerated() {
+            let bw = CGFloat(min(176, max(108, meta.name.count * 9 + 28)))
             let btn = makePaletteButton(title: meta.name)
-            let bx: CGFloat = idx % 2 == 0 ? 16 : 176
-            let by = paletteY + CGFloat(idx / 2) * 42
-            btn.frame = CGRect(x: bx, y: by, width: 148, height: 34)
+            btn.frame = CGRect(x: px, y: 2, width: bw, height: 38)
             btn.addAction(UIAction { [weak self] _ in
                 self?.addBlock(type: idx)
             }, for: .touchUpInside)
-            content.addSubview(btn)
+            paletteScroll.addSubview(btn)
+            px += bw + 10
         }
-        y = paletteY + CGFloat((metas.count + 1) / 2) * 42 + 6
+        paletteScroll.contentSize = CGSize(width: px + 6, height: 42)
+        y += 50
 
         addSectionLabel("🧩 ТВОЯ ПРОГРАММА (сверху вниз)", y: &y, in: content)
         stackTopY = y
         blocksStack.frame = CGRect(x: 0, y: y, width: 340, height: 10)
         content.addSubview(blocksStack)
 
-        draftBlocks = [
-            AbilityBlock(type: 0, p1: 26, p2: 26),
-            AbilityBlock(type: 6, p1: 0.4, p2: 0),
-            AbilityBlock(type: 0, p1: 26, p2: 26)
-        ]
-        rebuildList()
-        updateCost()
+        startNewDraft()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let w = min(CGFloat(340), bounds.width - 24)
-        let h = min(CGFloat(600), bounds.height - 32)
+        let w = min(CGFloat(340), bounds.width - 16)
+        let h = min(CGFloat(720), bounds.height - 20)
         card.frame = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
         bottomBar.frame = CGRect(x: 0, y: h - 72, width: w, height: 72)
         scroll.frame = CGRect(x: 0, y: 48, width: w, height: h - 48 - 72)
@@ -193,13 +263,205 @@ final class AbilityConstructorView: UIView {
         saveButton.frame = CGRect(x: w / 2 + 8, y: 30, width: w / 2 - 24, height: 36)
     }
 
+    // MARK: Ability library (create / edit / duplicate / delete)
+
+    private func elementEmoji(_ element: Int) -> String {
+        switch element {
+        case 1: return "❄️"
+        case 2: return "⚡"
+        case 3: return "🌑"
+        default: return "🔥"
+        }
+    }
+
+    private func makeLibraryChip(title: String, selected: Bool) -> UIButton {
+        let button = makePaletteButton(title: title)
+        button.backgroundColor = selected
+            ? UIColor(red: 0.20, green: 0.62, blue: 0.35, alpha: 1)
+            : UIColor(white: 1, alpha: 0.10)
+        button.layer.cornerRadius = 14
+        return button
+    }
+
+    private func rebuildLibrary() {
+        for sub in libraryScroll.subviews {
+            sub.removeFromSuperview()
+        }
+        var x: CGFloat = 0
+
+        let newTitle = game.customs.isEmpty ? "➕ Новая способность" : "➕ Новая"
+        let newWidth: CGFloat = game.customs.isEmpty ? 308 : 116
+        let newButton = makeLibraryChip(title: newTitle, selected: editingIndex == nil)
+        newButton.frame = CGRect(x: x, y: 3, width: newWidth, height: 36)
+        newButton.addAction(UIAction { [weak self] _ in
+            self?.startNewDraft()
+        }, for: .touchUpInside)
+        libraryScroll.addSubview(newButton)
+        x += newWidth + 10
+
+        for i in game.customs.indices {
+            let def = game.customs[i]
+            let title = "\(elementEmoji(def.element)) \(def.name)"
+            let width = CGFloat(min(200, max(116, title.count * 9 + 36)))
+            let chip = makeLibraryChip(title: title, selected: editingIndex == i)
+            chip.frame = CGRect(x: x, y: 3, width: width, height: 36)
+            chip.addAction(UIAction { [weak self] _ in
+                self?.loadAbility(i)
+            }, for: .touchUpInside)
+            libraryScroll.addSubview(chip)
+            x += width + 10
+        }
+        libraryScroll.contentSize = CGSize(width: x + 6, height: 42)
+    }
+
+    private func updateModeUI() {
+        if let idx = editingIndex, game.customs.indices.contains(idx) {
+            modeLabel.text = "✏️ Редактируем: \(game.customs[idx].name)"
+        } else {
+            modeLabel.text = "🆕 Новая способность — нажми «Сохранить»"
+        }
+        duplicateButton?.setTitle(editingIndex == nil ? "💾 Как новую" : "⧉ Дублировать", for: .normal)
+        let canDelete = editingIndex != nil
+        deleteAbilityButton?.isEnabled = canDelete
+        deleteAbilityButton?.alpha = canDelete ? 1 : 0.4
+    }
+
+    private func uniqueName(_ base: String, excluding index: Int?) -> String {
+        var name = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { name = "Моя сила" }
+        func exists(_ candidate: String) -> Bool {
+            for (idx, item) in game.customs.enumerated() where idx != index {
+                if item.name == candidate { return true }
+            }
+            return false
+        }
+        if !exists(name) { return name }
+        var i = 2
+        while exists("\(name) \(i)") { i += 1 }
+        return "\(name) \(i)"
+    }
+
+    private func defaultDraftBlocks() -> [AbilityBlock] {
+        [
+            AbilityBlock(type: 0, p1: 26, p2: 26),
+            AbilityBlock(type: 6, p1: 0.4, p2: 0),
+            AbilityBlock(type: 0, p1: 26, p2: 26)
+        ]
+    }
+
+    private func startNewDraft() {
+        editingIndex = nil
+        draftBlocks = defaultDraftBlocks()
+        nameField.text = uniqueName("Моя сила", excluding: nil)
+        elementSeg.selectedSegmentIndex = 0
+        if let slider = sizeSlider {
+            slider.value = 1
+            sizeValue?.text = "1.0"
+        }
+        rebuildLibrary()
+        rebuildList()
+        updateCost()
+        updateModeUI()
+    }
+
+    private func loadAbility(_ index: Int) {
+        guard game.customs.indices.contains(index) else {
+            startNewDraft()
+            return
+        }
+        let def = game.customs[index]
+        editingIndex = index
+        draftBlocks = normalizedBlocks(def.blocks)
+        nameField.text = def.name
+        elementSeg.selectedSegmentIndex = min(max(def.element, 0), 3)
+        if let slider = sizeSlider {
+            slider.value = def.size
+            sizeValue?.text = String(format: "%.1f", slider.value)
+        }
+        rebuildLibrary()
+        rebuildList()
+        updateCost()
+        updateModeUI()
+    }
+
+    private func duplicateCurrentAbility() {
+        _ = saveDraft(asNew: true)
+    }
+
+    private func deleteCurrentAbility() {
+        guard let idx = editingIndex, game.customs.indices.contains(idx) else { return }
+        game.customs.remove(at: idx)
+        game.checkQuests()
+        game.saveAll()
+        onSaved?(nil)
+        startNewDraft()
+    }
+
+    private func loadTemplate(_ kind: Int) {
+        editingIndex = nil
+        switch kind {
+        case 0:
+            nameField.text = uniqueName("Очередь", excluding: nil)
+            draftBlocks = [
+                AbilityBlock(type: 7, p1: 5, p2: 0),
+                AbilityBlock(type: 0, p1: 30, p2: 18),
+                AbilityBlock(type: 6, p1: 0.12, p2: 0),
+                AbilityBlock(type: 8, p1: 0, p2: 0)
+            ]
+        case 1:
+            nameField.text = uniqueName("Якорь-лёт", excluding: nil)
+            draftBlocks = [
+                AbilityBlock(type: 1, p1: 34, p2: 10),
+                AbilityBlock(type: 6, p1: 0.25, p2: 0),
+                AbilityBlock(type: 17, p1: 0, p2: 0)
+            ]
+        case 2:
+            nameField.text = uniqueName("Умный дождь", excluding: nil)
+            draftBlocks = [
+                AbilityBlock(type: 9, p1: 16, p2: 0),
+                AbilityBlock(type: 3, p1: 10, p2: 16),
+                AbilityBlock(type: 10, p1: 0, p2: 0),
+                AbilityBlock(type: 11, p1: 5, p2: 45)
+            ]
+        case 3:
+            nameField.text = uniqueName("Маг", excluding: nil)
+            draftBlocks = [
+                AbilityBlock(type: 12, p1: 14, p2: 7),
+                AbilityBlock(type: 16, p1: 5, p2: 18),
+                AbilityBlock(type: 5, p1: 24, p2: 0)
+            ]
+        default:
+            nameField.text = uniqueName("Моя сила", excluding: nil)
+            draftBlocks = defaultDraftBlocks()
+        }
+        rebuildLibrary()
+        rebuildList()
+        updateCost()
+        updateModeUI()
+        scrollProgramToBottom()
+    }
+
     // MARK: Block list editing
+
+    private func scrollProgramToBottom() {
+        let targetY = max(0, scroll.contentSize.height - scroll.bounds.height)
+        scroll.setContentOffset(CGPoint(x: 0, y: targetY), animated: true)
+    }
 
     private func addBlock(type: Int) {
         let meta = metas[type]
         draftBlocks.append(AbilityBlock(type: type, p1: meta.p1Def, p2: meta.p2Def))
         rebuildList()
         updateCost()
+        scrollProgramToBottom()
+    }
+
+    private func duplicateBlock(index: Int) {
+        guard draftBlocks.indices.contains(index) else { return }
+        draftBlocks.insert(draftBlocks[index], at: index + 1)
+        rebuildList()
+        updateCost()
+        scrollProgramToBottom()
     }
 
     private func moveBlock(index: Int, dir: Int) {
@@ -223,50 +485,83 @@ final class AbilityConstructorView: UIView {
         var y: CGFloat = 0
         if draftBlocks.isEmpty {
             let hint = UILabel()
-            hint.text = "Пока пусто — добавляй блоки кнопками выше 👆"
+            hint.text = "Пока пусто — добавляй блоки лентой выше 👆"
             hint.textColor = UIColor(white: 1, alpha: 0.55)
             hint.font = UIFont.systemFont(ofSize: 13)
             hint.frame = CGRect(x: 16, y: 4, width: 308, height: 20)
             blocksStack.addSubview(hint)
             y = 28
         }
+        var depth = 0
         for i in draftBlocks.indices {
             let b = draftBlocks[i]
             let meta = metas[b.type]
+
+            // Вложенность логики: тело цикла/если сдвигается вправо с направляющей.
+            var displayDepth = depth
+            if b.type == 8 || b.type == 10 {
+                depth = max(0, depth - 1)
+                displayDepth = depth
+            }
+
             var rowH: CGFloat = 36
             if meta.needsP1 { rowH += 28 }
             if meta.needsP2 { rowH += 28 }
             if b.type == 0 { rowH += 30 }
 
+            let isLogic = b.type == 7 || b.type == 8 || b.type == 9 || b.type == 10
             let row = UIView()
-            row.backgroundColor = UIColor(white: 1, alpha: 0.07)
+            if b.type == 7 || b.type == 9 {
+                row.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.13)
+            } else if b.type == 8 || b.type == 10 {
+                row.backgroundColor = UIColor.systemCyan.withAlphaComponent(0.12)
+            } else {
+                row.backgroundColor = UIColor(white: 1, alpha: 0.07)
+            }
             row.layer.cornerRadius = 10
+            if isLogic {
+                row.layer.borderWidth = 1
+                row.layer.borderColor = UIColor.white.withAlphaComponent(0.35).cgColor
+            }
             row.frame = CGRect(x: 8, y: y, width: 324, height: rowH)
             blocksStack.addSubview(row)
+
+            if isLogic || displayDepth > 0 {
+                let guide = UIView()
+                guide.backgroundColor = UIColor.systemYellow.withAlphaComponent(displayDepth > 0 ? 0.55 : 0.25)
+                guide.layer.cornerRadius = 2
+                guide.frame = CGRect(x: 6 + CGFloat(displayDepth) * 10, y: 6, width: 4, height: rowH - 12)
+                row.addSubview(guide)
+            }
 
             let title = UILabel()
             title.text = "\(i + 1). \(meta.name)"
             title.textColor = .white
             title.font = UIFont.boldSystemFont(ofSize: 13)
-            title.frame = CGRect(x: 10, y: 5, width: 200, height: 20)
+            title.frame = CGRect(x: 14 + CGFloat(displayDepth) * 12, y: 6, width: 148, height: 20)
             row.addSubview(title)
 
+            let copyBtn = makeMiniButton(title: "📋", color: .white)
+            copyBtn.frame = CGRect(x: 176, y: 3, width: 30, height: 30)
+            copyBtn.addAction(UIAction { [weak self] _ in self?.duplicateBlock(index: i) }, for: .touchUpInside)
+            row.addSubview(copyBtn)
+
             let upBtn = makeMiniButton(title: "▲", color: .white)
-            upBtn.frame = CGRect(x: 212, y: 4, width: 28, height: 28)
+            upBtn.frame = CGRect(x: 210, y: 3, width: 30, height: 30)
             upBtn.addAction(UIAction { [weak self] _ in self?.moveBlock(index: i, dir: -1) }, for: .touchUpInside)
             row.addSubview(upBtn)
 
             let downBtn = makeMiniButton(title: "▼", color: .white)
-            downBtn.frame = CGRect(x: 244, y: 4, width: 28, height: 28)
+            downBtn.frame = CGRect(x: 244, y: 3, width: 30, height: 30)
             downBtn.addAction(UIAction { [weak self] _ in self?.moveBlock(index: i, dir: 1) }, for: .touchUpInside)
             row.addSubview(downBtn)
 
             let delBtn = makeMiniButton(title: "✕", color: UIColor.systemRed)
-            delBtn.frame = CGRect(x: 276, y: 4, width: 28, height: 28)
+            delBtn.frame = CGRect(x: 278, y: 3, width: 30, height: 30)
             delBtn.addAction(UIAction { [weak self] _ in self?.deleteBlock(index: i) }, for: .touchUpInside)
             row.addSubview(delBtn)
 
-            var paramY: CGFloat = 30
+            var paramY: CGFloat = 32
             if meta.needsP1 {
                 let fmt1: (Float) -> String = meta.p1Max <= 5
                     ? { String(format: "%.1f", $0) }
@@ -279,8 +574,11 @@ final class AbilityConstructorView: UIView {
                 paramY += 28
             }
             if meta.needsP2 {
+                let fmt2: (Float) -> String = meta.p2Max <= 5
+                    ? { String(format: "%.1f", $0) }
+                    : { "\(Int($0.rounded()))" }
                 addParamRow(to: row, y: paramY, title: meta.p2Title,
-                            minV: meta.p2Min, maxV: meta.p2Max, value: b.p2, format: { "\(Int($0.rounded()))" }) { [weak self] val in
+                            minV: meta.p2Min, maxV: meta.p2Max, value: b.p2, format: fmt2) { [weak self] val in
                     self?.draftBlocks[i].p2 = val
                     self?.updateCost()
                 }
@@ -332,6 +630,9 @@ final class AbilityConstructorView: UIView {
                 row.addSubview(homingBtn)
             }
 
+            if b.type == 7 || b.type == 9 {
+                depth += 1
+            }
             y += rowH + 8
         }
         blocksStack.frame.size.height = y
@@ -435,6 +736,8 @@ final class AbilityConstructorView: UIView {
         button.setTitle(title, for: .normal)
         button.setTitleColor(.white, for: .normal)
         button.titleLabel?.font = UIFont.boldSystemFont(ofSize: 12.5)
+        button.titleLabel?.adjustsFontSizeToFitWidth = true
+        button.titleLabel?.minimumScaleFactor = 0.75
         button.backgroundColor = UIColor(white: 1, alpha: 0.10)
         button.layer.cornerRadius = 10
         button.layer.borderWidth = 1
@@ -472,7 +775,7 @@ final class AbilityConstructorView: UIView {
         return button
     }
 
-    // MARK: Cost & build
+    // MARK: Cost, validation & build
 
     private func blockCost(_ b: AbilityBlock) -> Int {
         switch b.type {
@@ -508,21 +811,125 @@ final class AbilityConstructorView: UIView {
             return 20
         case 18:
             return 4
+        case 19:
+            return 10 + Int(b.p1) * 2 + Int(b.p2 * 0.5)
+        case 20:
+            return 12 + Int(b.p1 * 4)
+        case 21:
+            return 10 + Int(b.p1 * 0.5) + Int(b.p2 * 4)
         default:
             return 0
         }
     }
 
-    private func updateCost() {
-        guard let sizeSlider = sizeSlider else { return }
-        var cost = Int(sizeSlider.value * 10)
+    private func currentCost() -> Int {
+        guard let slider = sizeSlider else { return 10 }
+        var cost = Int(slider.value * 10)
         for b in draftBlocks {
             cost += blockCost(b)
         }
-        costLabel.text = "Цена программы: \(cost) / 300" + (cost > 300 ? "  ⚠️ Слишком мощно!" : "")
-        costLabel.textColor = cost <= 300 ? UIColor.systemGreen : UIColor.systemRed
-        saveButton?.isEnabled = cost <= 300
-        saveButton?.alpha = cost <= 300 ? 1 : 0.4
+        return cost
+    }
+
+    private func hasLogicMismatch() -> Bool {
+        var depth = 0
+        for b in draftBlocks {
+            if b.type == 7 || b.type == 9 {
+                depth += 1
+            } else if b.type == 8 || b.type == 10 {
+                if depth == 0 { return true }
+                depth -= 1
+            }
+        }
+        return depth > 0
+    }
+
+    private func updateCost() {
+        guard sizeSlider != nil else { return }
+        let cost = currentCost()
+        let empty = draftBlocks.isEmpty
+        let mismatch = !empty && hasLogicMismatch()
+        var text = "💰 Цена: \(cost)/300 · блоков: \(draftBlocks.count)"
+        if empty {
+            text += " · добавь блоки"
+        } else if cost > 300 {
+            text += " · слишком мощно"
+        } else if mismatch {
+            text += " · при сохранении добавлю ⏹"
+        }
+        costLabel.text = text
+        costLabel.textColor = (empty || cost > 300)
+            ? UIColor.systemRed
+            : (mismatch ? UIColor.systemOrange : UIColor.systemGreen)
+        let canSave = !empty && cost <= 300
+        saveButton?.isEnabled = canSave
+        saveButton?.alpha = canSave ? 1 : 0.4
+        testButton?.isEnabled = !empty
+        testButton?.alpha = !empty ? 1 : 0.4
+    }
+
+    /// Приводит программу к валидному виду: клампит параметры, убирает лишние
+    /// «концы» логики и дописывает недостающие в конце.
+    private func normalizedBlocks(_ input: [AbilityBlock]) -> [AbilityBlock] {
+        var out: [AbilityBlock] = []
+        var stack: [Int] = []
+        for inputBlock in input where metas.indices.contains(inputBlock.type) {
+            var b = inputBlock
+            let meta = metas[b.type]
+            if meta.needsP1 {
+                b.p1 = min(max(b.p1, meta.p1Min), meta.p1Max)
+            } else {
+                b.p1 = 0
+            }
+            if meta.needsP2 {
+                b.p2 = min(max(b.p2, meta.p2Min), meta.p2Max)
+            } else {
+                b.p2 = 0
+            }
+            if b.type == 8 || b.type == 10 {
+                if stack.isEmpty { continue }
+                stack.removeLast()
+                out.append(b)
+                continue
+            }
+            out.append(b)
+            if b.type == 7 || b.type == 9 {
+                stack.append(b.type)
+            }
+        }
+        while let open = stack.popLast() {
+            out.append(AbilityBlock(type: open == 7 ? 8 : 10, p1: 0, p2: 0))
+        }
+        return out
+    }
+
+    @discardableResult
+    private func saveDraft(asNew: Bool) -> Int? {
+        let normalized = normalizedBlocks(draftBlocks)
+        guard !normalized.isEmpty, currentCost() <= 300 else { return nil }
+
+        var def = buildDef()
+        def.blocks = normalized
+        def.name = uniqueName(def.name, excluding: asNew ? nil : editingIndex)
+
+        if !asNew, let idx = editingIndex, game.customs.indices.contains(idx) {
+            game.customs[idx] = def
+            editingIndex = idx
+        } else {
+            game.customs.append(def)
+            editingIndex = game.customs.count - 1
+        }
+
+        draftBlocks = def.blocks
+        nameField.text = def.name
+        game.checkQuests()
+        game.saveAll()
+        onSaved?(editingIndex)
+        rebuildLibrary()
+        rebuildList()
+        updateCost()
+        updateModeUI()
+        return editingIndex
     }
 
     func buildDef() -> AbilityDef {
@@ -532,7 +939,7 @@ final class AbilityConstructorView: UIView {
         def.name = trimmed.isEmpty ? "Моя сила" : trimmed
         def.element = max(0, elementSeg.selectedSegmentIndex)
         def.size = sizeSlider.value
-        def.blocks = draftBlocks
+        def.blocks = normalizedBlocks(draftBlocks)
         return def
     }
 }

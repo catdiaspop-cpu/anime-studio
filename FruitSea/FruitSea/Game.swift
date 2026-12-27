@@ -170,6 +170,7 @@ final class Game {
     var dashVelX: Float = 0
     var dashVelZ: Float = 0
     var hurtFlash: Float = 0
+    var shieldTimer: Float = 0
 
     // Camera (third person follow)
     var camYaw: Float = 0
@@ -505,7 +506,7 @@ final class Game {
     // MARK: Combat
 
     func damagePlayer(_ amount: Float) {
-        if godMode { return }
+        if godMode || shieldTimer > 0 { return }
         hp -= amount
         hurtFlash = 0.3
         if hp <= 0 {
@@ -621,6 +622,31 @@ final class Game {
         if castCooldown > 0 || ridingId != nil { return }
         castCooldown = 1.2
         doBurst(element: 0, power: 30)
+        stats.mastery += 2
+    }
+
+    func castFanDefault() {
+        if castCooldown > 0 || ridingId != nil { return }
+        castCooldown = 1.1
+        for k in 0..<5 {
+            let offset = (Float(k) - 2) * 0.17
+            spawnShot(element: 2, speed: 26, size: 1, damage: 18, pierce: 0, split: false, homingStrength: 0, yawOffset: offset)
+        }
+        stats.mastery += 2
+    }
+
+    func castShieldDefault() {
+        if castCooldown > 0 || ridingId != nil { return }
+        castCooldown = 1.4
+        shieldTimer = max(shieldTimer, 4)
+        burst(at: playerPosition() + SIMD3<Float>(0, 1.2, 0), color: SIMD3<Float>(0.45, 0.85, 1.0), count: 12, speed: 4, life: 0.5, size: 0.18)
+        stats.mastery += 2
+    }
+
+    func castNovaDefault() {
+        if castCooldown > 0 || ridingId != nil { return }
+        castCooldown = 1.2
+        slowNova(radius: 9, duration: 2.5, element: 1)
         stats.mastery += 2
     }
 
@@ -786,15 +812,23 @@ final class Game {
         burst(at: pos, color: elementColor(element), count: 22, speed: 7, life: 0.7, size: 0.22)
     }
 
-    func nearestEnemyPos(to pos: SIMD3<Float>, range: Float) -> SIMD3<Float>? {
+    func nearestEnemyPos(to pos: SIMD3<Float>, range: Float, centers: [SIMD3<Float>]? = nil) -> SIMD3<Float>? {
         var best: SIMD3<Float>? = nil
-        var bestDist = range
+        var bestDistSq = range * range
         for i in enemies.indices {
             if enemies[i].deadTimer >= 0 { continue }
-            let c = enemyCenter(i)
-            let d = vecLength(c - pos)
-            if d < bestDist {
-                bestDist = d
+            let c: SIMD3<Float>
+            if let centers = centers, centers.indices.contains(i) {
+                c = centers[i]
+            } else {
+                c = enemyCenter(i)
+            }
+            let dx = c.x - pos.x
+            let dy = c.y - pos.y
+            let dz = c.z - pos.z
+            let distSq = dx * dx + dy * dy + dz * dz
+            if distSq < bestDistSq {
+                bestDistSq = distSq
                 best = c
             }
         }
@@ -869,6 +903,20 @@ final class Game {
                 enemies[i].knockZ += dz / max(dist, 0.001) * power * 2
             }
         }
+    }
+
+    func slowNova(radius: Float, duration: Float, element: Int) {
+        for i in enemies.indices where enemies[i].deadTimer < 0 {
+            let dx = enemies[i].x - playerX
+            let dz = enemies[i].z - playerZ
+            let dist = sqrt(dx * dx + dz * dz)
+            if dist < radius + enemies[i].scale {
+                enemies[i].slowTimer = max(enemies[i].slowTimer, duration)
+                enemies[i].knockX += dx / max(dist, 0.001) * 3
+                enemies[i].knockZ += dz / max(dist, 0.001) * 3
+            }
+        }
+        burst(at: playerPosition() + SIMD3<Float>(0, 1.2, 0), color: elementColor(element), count: 20, speed: 5, life: 0.6, size: 0.2)
     }
 
     func updatePrograms(dt: Float) {
@@ -982,6 +1030,20 @@ final class Game {
                     vy = max(7, b.p1)
                     if jumpOffset <= 0 { jumpOffset = 0.05 }
                     inst.pc += 1
+                case 19:
+                    let fanCount = max(1, min(11, Int(b.p1.rounded())))
+                    for k in 0..<fanCount {
+                        let offset = (Float(k) - Float(fanCount - 1) * 0.5) * 0.17
+                        spawnShot(element: el, speed: 26, size: inst.size, damage: b.p2, pierce: 0, split: false, homingStrength: 0, yawOffset: offset)
+                    }
+                    inst.pc += 1
+                case 20:
+                    shieldTimer = max(shieldTimer, min(10, max(0.5, b.p1)))
+                    burst(at: playerPosition() + SIMD3<Float>(0, 1.2, 0), color: SIMD3<Float>(0.45, 0.85, 1.0), count: 12, speed: 4, life: 0.5, size: 0.18)
+                    inst.pc += 1
+                case 21:
+                    slowNova(radius: max(1, b.p1), duration: max(0.3, min(6, b.p2)), element: el)
+                    inst.pc += 1
                 default:
                     inst.pc += 1
                 }
@@ -1046,19 +1108,23 @@ final class Game {
     }
 
     func computeAimPoint(dt: Float) {
-        // The aim point is simply where the screen-center crosshair ray hits the
-        // terrain (or max range). No target seeking: player aims freely by camera.
+        // Free point under the screen centre: looking down it rests on the
+        // terrain, looking level/up it floats in the air at useful range.
+        // No target seeking: the player faces the point, shots fly there.
         let eye = cameraEye()
         let dir = vecNormalized(cameraTarget() - eye)
-        var point = eye + dir * 60
+        let maxDist: Float = dir.y > -0.03 ? 36 : 60
+        var point = eye + dir * maxDist
+        let step: Float = dir.y < -0.2 ? 1.5 : 1.0
         var d: Float = 1
-        while d < 60 {
+        while d < maxDist {
             let p = eye + dir * d
-            if p.y <= MeshBuilder.heightAt(x: p.x, z: p.z) + 0.3 {
-                point = p
+            let groundY = MeshBuilder.heightAt(x: p.x, z: p.z)
+            if p.y <= groundY + 0.3 {
+                point = SIMD3<Float>(p.x, groundY + 0.3, p.z)
                 break
             }
-            d += 1
+            d += step
         }
         aimPoint = point
         if aimMode {
@@ -1074,7 +1140,7 @@ final class Game {
         // Camera input
         camYaw -= input.cameraDX * 0.006
         camPitch += input.cameraDY * 0.005
-        camPitch = min(max(camPitch, 0.08), 1.25)
+        camPitch = min(max(camPitch, -1.05), 1.25)
         input.cameraDX = 0
         input.cameraDY = 0
 
@@ -1083,6 +1149,7 @@ final class Game {
         castCooldown = max(0, castCooldown - dt)
         dashCooldown = max(0, dashCooldown - dt)
         hurtFlash = max(0, hurtFlash - dt)
+        shieldTimer = max(0, shieldTimer - dt)
         portalCooldown = max(0, portalCooldown - dt)
         if swingTimer >= 0 {
             swingTimer += dt
@@ -1257,6 +1324,7 @@ final class Game {
 
     func updateProjectiles(dt: Float, input: InputState) {
         var i = projectiles.count - 1
+        let centers = enemies.indices.map { enemyCenter($0) }
         while i >= 0 {
             var p = projectiles[i]
             p.life -= dt
@@ -1282,7 +1350,7 @@ final class Game {
                 p.pos.y = MeshBuilder.heightAt(x: p.pos.x, z: p.pos.z) + 0.65 * p.size
                 burst(at: p.pos, color: elementColor(p.element), count: 1, speed: 0.8, life: 0.3, size: 0.16 * p.size)
             } else if p.homing {
-                if let targetPos = nearestEnemyPos(to: p.pos, range: 30) {
+                if let targetPos = nearestEnemyPos(to: p.pos, range: 30, centers: centers) {
                     let speed = vecLength(p.vel)
                     let desired = vecNormalized(targetPos - p.pos) * speed
                     let k = min(0.5, 0.18 * p.homingStrength)
@@ -1311,7 +1379,7 @@ final class Game {
             }
             if !consumed && p.kind != 3 {
                 for ei in enemies.indices where enemies[ei].deadTimer < 0 {
-                    let c = enemyCenter(ei)
+                    let c = centers[ei]
                     let d = vecLength(p.pos - c)
                     if d < 1.25 * enemies[ei].scale * p.size + 0.4 {
                         if p.kind == 2 {
@@ -1399,6 +1467,23 @@ final class Game {
 
     func buildDynamicVertices(into vertices: inout [Vertex]) {
         buildPlayer(into: &vertices)
+        if shieldTimer > 0 {
+            let origin = playerPosition()
+            for k in 0..<4 {
+                let a = elapsed * 3 + Float(k) * Float.pi * 0.5
+                let px = origin.x + sin(a) * 1.45
+                let pz = origin.z + cos(a) * 1.45
+                addPartBox(center: SIMD3<Float>(px, origin.y + 1.15, pz),
+                           size: SIMD3<Float>(0.18, 2.3, 0.18),
+                           color: SIMD3<Float>(0.45, 0.85, 1.0), yaw: a, into: &vertices)
+            }
+        }
+        if aimMode, let aim = aimPoint {
+            addPartBox(center: aim + SIMD3<Float>(0, 0.18, 0),
+                       size: SIMD3<Float>(0.3, 0.3, 0.3),
+                       color: SIMD3<Float>(1.0, 0.92, 0.45),
+                       yaw: elapsed * 4, pitch: elapsed * 3, into: &vertices)
+        }
         for e in enemies {
             buildEnemy(e, into: &vertices)
         }
