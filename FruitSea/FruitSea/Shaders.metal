@@ -36,10 +36,12 @@ fragment float4 fragment_main(VertexOut in [[stage_in]],
     float3 lightDir = normalize(float3(0.5, 0.8, 0.35));
     float diffuse = max(dot(normalize(in.normal), lightDir), 0.0);
     float3 color = in.color * (0.35 + 0.65 * diffuse);
+    float fogDensity = uniforms.cameraPos.w > 0.0001 ? uniforms.cameraPos.w : 0.006;
+    if (uniforms.cameraPos.w > 0.02) { color *= 0.45; }
 
     float dist = length(uniforms.cameraPos.xyz - in.worldPos);
-    float fogFactor = 1.0 - exp(-dist * 0.006);
-    float3 skyColor = float3(0.55, 0.75, 0.95);
+    float fogFactor = 1.0 - exp(-dist * fogDensity);
+    float3 skyColor = uniforms.cameraPos.w > 0.02 ? float3(0.02, 0.03, 0.06) : float3(0.55, 0.75, 0.95);
     color = mix(color, skyColor, clamp(fogFactor, 0.0, 1.0));
 
     return float4(color, 1.0);

@@ -52,6 +52,38 @@ struct SaveData: Codable {
     var questStep: Int = 0
 }
 
+/// Отдельные игры в хабе. FruitSea — приключение; остальные — свои режимы
+/// со своими правилами поверх того же мира и рендера.
+enum GameMode {
+    case adventure
+    case flight
+    case build
+    case horror
+    case arena
+}
+
+struct FighterJet {
+    var x: Float = 25
+    var y: Float = 0
+    var z: Float = 8
+    var yaw: Float = 0
+    var pitch: Float = 0
+    var vel: SIMD3<Float> = SIMD3<Float>(0, 0, 0)
+}
+
+struct FlightRing {
+    var pos: SIMD3<Float>
+    var yaw: Float = 0
+    var collected: Bool = false
+}
+
+struct PlacedBlock: Codable {
+    var gx: Int = 0
+    var gz: Int = 0
+    var level: Int = 0
+    var type: Int = 0
+}
+
 // MARK: - Entities
 
 struct Enemy {
@@ -199,6 +231,20 @@ final class Game {
     var aimMode: Bool = false
     var aimPoint: SIMD3<Float>? = nil
     var aimBlend: Float = 0
+    var mode: GameMode = .adventure
+    var isPaused: Bool = false
+    var jet: FighterJet? = nil
+    var jetMounted: Bool = false
+    var rings: [FlightRing] = []
+    var collectedRings: Int = 0
+    var ringRespawnTimer: Float = 0
+    var placedBlocks: [PlacedBlock] = []
+    var blockTopLevel: [String: Int] = [:]
+    var buildBlockType: Int = 0
+    var horrorOrbs: [SIMD3<Float>] = []
+    var collectedSouls: Int = 0
+    var arenaWave: Int = 0
+    var arenaTimer: Float = 0
     let portalAX: Float = 27
     let portalAZ: Float = 11
     let portalBX: Float = 121
@@ -207,6 +253,7 @@ final class Game {
     init() {
         camYaw = playerYaw + Float.pi
         loadAll()
+        loadBuildBlocks()
         hp = maxPlayerHp()
         spawnInitialEnemies()
     }
@@ -218,7 +265,7 @@ final class Game {
     }
 
     func playerPosition() -> SIMD3<Float> {
-        SIMD3<Float>(playerX, MeshBuilder.heightAt(x: playerX, z: playerZ) + jumpOffset, playerZ)
+        SIMD3<Float>(playerX, groundHeightAt(playerX, playerZ) + jumpOffset, playerZ)
     }
 
     func cameraTarget() -> SIMD3<Float> {
@@ -261,6 +308,19 @@ final class Game {
     }
 
     func questDescription() -> String {
+        switch mode {
+        case .flight:
+            return jetMounted ? "✈️ Полёт: колец \(collectedRings)/\(rings.count) · 🔥 — огонь, ⚔️ — ракета, 💨 — выйти" : "✈️ Подойди к истребителю и нажми 🔥, чтобы сесть"
+        case .build:
+            return "🧱 Блок: \(buildBlockName()) · 🔥 — поставить, ⚔️ — убрать, 🔄 — сменить"
+        case .horror:
+            return "👻 Души: \(collectedSouls)/6 · призраки уже ищут тебя…"
+        case .arena:
+            let alive = enemies.filter { $0.deadTimer < 0 }.count
+            return "⚔️ Арена: волна \(max(1, arenaWave)) · врагов: \(alive)"
+        case .adventure:
+            break
+        }
         switch questStep {
         case 0: return "Задание: победи врагов \(questKillCount)/5  (награда 500🪙)"
         case 1: return "Задание: достигни 3 уровня  (сейчас \(stats.level))"
@@ -346,6 +406,9 @@ final class Game {
         customs = []
         customBlocks = []
         saveCustomBlocks()
+        placedBlocks = []
+        saveBuildBlocks()
+        rebuildBlockIndex()
         questStep = 0
         questKillCount = 0
         bossQuestDone = false
@@ -581,9 +644,15 @@ final class Game {
         hurtFlash = 0.3
         if hp <= 0 {
             hp = maxPlayerHp()
-            playerX = 5
-            playerZ = 9
-            playerYaw = -2.63
+            if mode == .arena {
+                playerX = 140
+                playerZ = -66
+                playerYaw = atan2(10, -4)
+            } else {
+                playerX = 5
+                playerZ = 9
+                playerYaw = -2.63
+            }
             camYaw = playerYaw + Float.pi
             jumpOffset = 0
             vy = 0
@@ -1225,6 +1294,522 @@ final class Game {
         }
     }
 
+    // MARK: Game modes (hub)
+
+    func setMode(_ newMode: GameMode) {
+        mode = newMode
+        projectiles = []
+        programs = []
+        zones = []
+        particles = []
+        ridingId = nil
+        jet = nil
+        jetMounted = false
+        shieldTimer = 0
+        aimMode = false
+        aimPoint = nil
+        aimBlend = 0
+        vy = 0
+        jumpOffset = 0
+        castCooldown = 0
+        dashCooldown = 0
+        dashVelX = 0
+        dashVelZ = 0
+        collectedRings = 0
+        ringRespawnTimer = 0
+        collectedSouls = 0
+        arenaWave = 0
+        arenaTimer = 0
+        rings = []
+
+        switch mode {
+        case .adventure:
+            playerX = 5; playerZ = 9; playerYaw = -2.63
+            camYaw = playerYaw + Float.pi; camPitch = 0.42
+            spawnInitialEnemies()
+        case .flight:
+            playerX = 22; playerZ = 6; playerYaw = 0.6
+            camYaw = playerYaw + Float.pi; camPitch = 0.35
+            jet = FighterJet(x: 25, y: MeshBuilder.heightAt(x: 25, z: 8) + 1.0, z: 8, yaw: 0.6, pitch: 0, vel: SIMD3<Float>(0, 0, 0))
+            rings = makeFlightRings()
+            spawnInitialEnemies()
+        case .build:
+            playerX = 5; playerZ = 9; playerYaw = -2.63
+            camYaw = playerYaw + Float.pi; camPitch = 0.42
+            enemies = []
+            rebuildBlockIndex()
+        case .horror:
+            playerX = 5; playerZ = 9; playerYaw = -2.63
+            camYaw = playerYaw + Float.pi; camPitch = 0.42
+            spawnGhosts()
+            makeHorrorOrbs()
+        case .arena:
+            playerX = 140; playerZ = -66
+            playerYaw = atan2(10, -4)
+            camYaw = playerYaw + Float.pi; camPitch = 0.4
+            enemies = []
+            arenaTimer = 0.6
+        }
+        hp = maxPlayerHp()
+    }
+
+    /// Кнопка способности в режимах flight/build (в остальных — обычный каст).
+    func primaryAction() {
+        switch mode {
+        case .flight:
+            if jetMounted {
+                fireJetGuns()
+            } else {
+                mountJet()
+            }
+        case .build:
+            placeBlock()
+        default:
+            break
+        }
+    }
+
+    // MARK: Fighter jet
+
+    func makeFlightRings() -> [FlightRing] {
+        let spots: [(Float, Float, Float)] = [
+            (-25, 16, 18), (5, 20, 28), (30, 16, -5), (55, 22, -25), (80, 26, -38),
+            (105, 22, -52), (128, 24, -62), (155, 20, -88), (120, 18, -95), (60, 18, -60)
+        ]
+        var out: [FlightRing] = []
+        for i in spots.indices {
+            let sp = spots[i]
+            let nx = spots[(i + 1) % spots.count]
+            out.append(FlightRing(pos: SIMD3<Float>(sp.0, sp.1, sp.2), yaw: atan2(nx.0 - sp.0, nx.2 - sp.2)))
+        }
+        return out
+    }
+
+    func mountJet() {
+        guard var j = jet, !jetMounted else { return }
+        let dx = j.x - playerX
+        let dz = j.z - playerZ
+        guard sqrt(dx * dx + dz * dz) < 4.5 else { return }
+        jetMounted = true
+        let dir = forwardDir(j.yaw)
+        j.vel = SIMD3<Float>(dir.x * 16, 0, dir.z * 16)
+        jet = j
+        burst(at: SIMD3<Float>(j.x, j.y + 0.5, j.z), color: SIMD3<Float>(0.6, 0.85, 1.0), count: 14, speed: 4, life: 0.5, size: 0.16)
+    }
+
+    func dismountJet() {
+        guard jetMounted else { return }
+        guard var j = jet else { return }
+        jetMounted = false
+        j.vel = SIMD3<Float>(0, 0, 0)
+        j.y = MeshBuilder.heightAt(x: j.x, z: j.z) + 1.0
+        j.pitch = 0
+        jet = j
+        playerX = j.x
+        playerZ = j.z
+        jumpOffset = 0
+        vy = 0
+    }
+
+    func fireJetGuns() {
+        guard let j = jet, jetMounted, castCooldown <= 0 else { return }
+        castCooldown = 0.12
+        let fwd = vecLength(j.vel) > 0.001 ? vecNormalized(j.vel) : forwardDir(j.yaw)
+        let right = SIMD3<Float>(cos(j.yaw), 0, -sin(j.yaw))
+        for sgn in [-0.95, 0.95] {
+            let origin = SIMD3<Float>(j.x, j.y + 0.2, j.z) + right * Float(sgn) + fwd * 2.5
+            projectiles.append(Projectile(
+                id: nextProjectileId, kind: 6, element: 2,
+                pos: origin, vel: fwd * 72 + j.vel * 0.25, life: 1.1, damage: 13, size: 0.7, homing: false
+            ))
+            nextProjectileId += 1
+        }
+        burst(at: SIMD3<Float>(j.x, j.y + 0.2, j.z) + fwd * 3, color: SIMD3<Float>(1, 0.75, 0.3), count: 3, speed: 2, life: 0.2, size: 0.14)
+    }
+
+    func spawnJetRocket() {
+        guard let j = jet, jetMounted else { return }
+        let pitchF = cos(j.pitch)
+        let fwd = vecLength(j.vel) > 0.001
+            ? vecNormalized(j.vel)
+            : SIMD3<Float>(sin(j.yaw) * pitchF, sin(j.pitch), cos(j.yaw) * pitchF)
+        let origin = SIMD3<Float>(j.x, j.y + 0.3, j.z) + fwd * 3
+        projectiles.append(Projectile(
+            id: nextProjectileId, kind: 0, element: 0,
+            pos: origin, vel: fwd * 48 + j.vel * 0.2, life: 3, damage: 48, size: 1.3,
+            homing: true, pierce: 0, split: false, homingStrength: 1
+        ))
+        nextProjectileId += 1
+        burst(at: origin, color: elementColor(0), count: 6, speed: 2.5, life: 0.3, size: 0.16)
+    }
+
+    func updateJet(dt: Float, input: InputState) {
+        guard var j = jet else { return }
+        if !jetMounted {
+            j.vel = SIMD3<Float>(0, 0, 0)
+            let gy = MeshBuilder.heightAt(x: j.x, z: j.z) + 1.0
+            j.y += (gy - j.y) * (1 - exp(-8 * dt))
+            jet = j
+            return
+        }
+        let desiredYaw = camYaw + Float.pi + input.stickX * 1.0
+        let curSpeed = vecLength(j.vel)
+        let targetSpeed = min(max(curSpeed + (-input.stickY) * 26 * dt, 0), 55)
+        let groundY = MeshBuilder.heightAt(x: j.x, z: j.z)
+        var desiredPitch = min(max(-input.stickY * 0.55, -0.5), 0.65)
+        if j.y < groundY + 6 { desiredPitch = max(desiredPitch, 0.18) }
+        if j.y < groundY + 2.5 { desiredPitch = max(desiredPitch, 0.45) }
+        if j.y > 70 { desiredPitch = min(desiredPitch, -0.1) }
+        let cp = cos(desiredPitch)
+        let desiredDir = SIMD3<Float>(sin(desiredYaw) * cp, sin(desiredPitch), cos(desiredYaw) * cp)
+        let k = 1 - exp(-3 * dt)
+        j.vel = j.vel + (desiredDir * targetSpeed - j.vel) * k
+        if curSpeed < 12 { j.vel.y -= 9 * dt }
+        j.x += j.vel.x * dt
+        j.y += j.vel.y * dt
+        j.z += j.vel.z * dt
+        let floorY = MeshBuilder.heightAt(x: j.x, z: j.z) + 1.0
+        if j.y < floorY {
+            let impact = -j.vel.y
+            j.y = floorY
+            jet = j
+            if impact > 16 && curSpeed > 28 {
+                let crashPos = SIMD3<Float>(j.x, j.y + 0.5, j.z)
+                burst(at: crashPos, color: SIMD3<Float>(1, 0.5, 0.2), count: 26, speed: 7, life: 0.7, size: 0.22)
+                flash(at: crashPos, color: SIMD3<Float>(1, 0.6, 0.25), size: 1.2)
+                damagePlayer(20)
+                dismountJet()
+                return
+            }
+            if j.vel.y < 0 { j.vel.y = impact * 0.18 }
+            j.y = floorY
+        }
+        if curSpeed > 4 {
+            let fwd = vecLength(j.vel) > 0.001 ? vecNormalized(j.vel) : forwardDir(j.yaw)
+            let tail = SIMD3<Float>(j.x, j.y, j.z) - fwd * 3.2
+            burst(at: tail, color: SIMD3<Float>(1, 0.62, 0.2), count: 1, speed: 0.6, life: 0.25, size: 0.2)
+        }
+        j.yaw = atan2(j.vel.x, j.vel.z)
+        let len = max(vecLength(j.vel), 0.001)
+        j.pitch = asin(min(max(j.vel.y / len, -1), 1))
+        jet = j
+        playerX = j.x
+        playerZ = j.z
+        jumpOffset = max(0, j.y - MeshBuilder.heightAt(x: j.x, z: j.z))
+        vy = 0
+        playerYaw = j.yaw
+    }
+
+    // MARK: Voxel building
+
+    func cellKey(_ gx: Int, _ gz: Int) -> String { "\(gx),\(gz)" }
+
+    func blockCenter(_ gx: Int, _ gz: Int, _ level: Int) -> SIMD3<Float> {
+        let cx = Float(gx) + 0.5
+        let cz = Float(gz) + 0.5
+        let base = MeshBuilder.heightAt(x: cx, z: cz) + Float(level)
+        return SIMD3<Float>(cx, base + 0.5, cz)
+    }
+
+    func rebuildBlockIndex() {
+        blockTopLevel = [:]
+        for b in placedBlocks {
+            let key = cellKey(b.gx, b.gz)
+            blockTopLevel[key] = max(blockTopLevel[key] ?? -1, b.level)
+        }
+    }
+
+    func saveBuildBlocks() {
+        if let encoded = try? JSONEncoder().encode(placedBlocks) {
+            UserDefaults.standard.set(encoded, forKey: "fruitsea_build_blocks_v1")
+        }
+    }
+
+    func loadBuildBlocks() {
+        if let data = UserDefaults.standard.data(forKey: "fruitsea_build_blocks_v1"),
+           let decoded = try? JSONDecoder().decode([PlacedBlock].self, from: data) {
+            placedBlocks = decoded
+            rebuildBlockIndex()
+        }
+    }
+
+    func buildBlockName() -> String {
+        ["🌿 Трава", "🟫 Дерево", "🪨 Камень", "🧊 Стекло", "👑 Золото"][min(max(buildBlockType, 0), 4)]
+    }
+
+    func buildBlockColor(_ t: Int) -> SIMD3<Float> {
+        switch t {
+        case 1: return SIMD3<Float>(0.62, 0.45, 0.28)
+        case 2: return SIMD3<Float>(0.52, 0.52, 0.55)
+        case 3: return SIMD3<Float>(0.65, 0.85, 0.95)
+        case 4: return SIMD3<Float>(0.98, 0.78, 0.25)
+        default: return SIMD3<Float>(0.38, 0.62, 0.30)
+        }
+    }
+
+    func cycleBuildBlock() {
+        buildBlockType = (buildBlockType + 1) % 5
+    }
+
+    func groundHeightAt(_ x: Float, _ z: Float) -> Float {
+        let terr = MeshBuilder.heightAt(x: x, z: z)
+        let gx = Int(floor(x))
+        let gz = Int(floor(z))
+        guard let top = blockTopLevel[cellKey(gx, gz)] else { return terr }
+        let topY = MeshBuilder.heightAt(x: Float(gx) + 0.5, z: Float(gz) + 0.5) + Float(top + 1)
+        if topY <= terr + jumpOffset + 1.05 {
+            return max(terr, topY)
+        }
+        return terr
+    }
+
+    func isBlockedByBlock(_ x: Float, _ z: Float) -> Bool {
+        let gx = Int(floor(x))
+        let gz = Int(floor(z))
+        guard let top = blockTopLevel[cellKey(gx, gz)] else { return false }
+        let terr = MeshBuilder.heightAt(x: x, z: z)
+        let topY = MeshBuilder.heightAt(x: Float(gx) + 0.5, z: Float(gz) + 0.5) + Float(top + 1)
+        return topY > terr + jumpOffset + 1.05
+    }
+
+    func buildTargetPoint() -> SIMD3<Float> {
+        if aimMode, let aim = aimPoint {
+            let dx = aim.x - playerX
+            let dz = aim.z - playerZ
+            if dx * dx + dz * dz < 18 * 18 { return aim }
+        }
+        return playerPosition() + forwardDir(playerYaw) * 3.2
+    }
+
+    func placeBlock() {
+        guard castCooldown <= 0 else { return }
+        let target = buildTargetPoint()
+        let gx = Int(floor(target.x))
+        let gz = Int(floor(target.z))
+        let level = (blockTopLevel[cellKey(gx, gz)] ?? -1) + 1
+        guard level < 16, placedBlocks.count < 800 else { return }
+        placedBlocks.append(PlacedBlock(gx: gx, gz: gz, level: level, type: buildBlockType))
+        rebuildBlockIndex()
+        saveBuildBlocks()
+        castCooldown = 0.18
+        burst(at: blockCenter(gx, gz, level), color: buildBlockColor(buildBlockType), count: 8, speed: 3, life: 0.4, size: 0.13)
+    }
+
+    func removeBlock() {
+        let target = buildTargetPoint()
+        let gx = Int(floor(target.x))
+        let gz = Int(floor(target.z))
+        if let top = blockTopLevel[cellKey(gx, gz)],
+           let idx = placedBlocks.lastIndex(where: { $0.gx == gx && $0.gz == gz && $0.level == top }) {
+            let removedType = placedBlocks[idx].type
+            placedBlocks.remove(at: idx)
+            burst(at: blockCenter(gx, gz, top), color: buildBlockColor(removedType), count: 8, speed: 3, life: 0.4, size: 0.13)
+            rebuildBlockIndex()
+            saveBuildBlocks()
+            return
+        }
+        var bestIdx: Int? = nil
+        var bestDistSq: Float = 9
+        for i in placedBlocks.indices {
+            let c = blockCenter(placedBlocks[i].gx, placedBlocks[i].gz, placedBlocks[i].level)
+            let dx = c.x - target.x
+            let dy = c.y - target.y
+            let dz = c.z - target.z
+            let d2 = dx * dx + dy * dy + dz * dz
+            if d2 < bestDistSq {
+                bestDistSq = d2
+                bestIdx = i
+            }
+        }
+        if let idx = bestIdx {
+            let b = placedBlocks[idx]
+            placedBlocks.remove(at: idx)
+            burst(at: blockCenter(b.gx, b.gz, b.level), color: buildBlockColor(b.type), count: 8, speed: 3, life: 0.4, size: 0.13)
+            rebuildBlockIndex()
+            saveBuildBlocks()
+        }
+    }
+
+    // MARK: Horror & arena
+
+    func spawnGhosts() {
+        enemies = []
+        let spots: [(Float, Float)] = [(-14, 2), (12, -4), (-8, -14), (16, 10), (0, 18), (-22, -10)]
+        let kinds = [1, 0, 3, 0, 1, 3]
+        for i in spots.indices {
+            spawnEnemy(atX: spots[i].0, z: spots[i].1, tier: 1.2, boss: false, kind: kinds[i],
+                       torso: SIMD3<Float>(0.16, 0.16, 0.24), pants: SIMD3<Float>(0.07, 0.07, 0.11))
+            if !enemies.isEmpty {
+                enemies[enemies.count - 1].speed *= 0.8
+            }
+        }
+    }
+
+    func makeHorrorOrbs() {
+        let spots: [(Float, Float)] = [(-18, 6), (20, -14), (8, 22), (-6, -24), (28, 14), (-24, -18)]
+        horrorOrbs = spots.map { SIMD3<Float>($0.0, MeshBuilder.heightAt(x: $0.0, z: $0.1) + 1.6, $0.1) }
+    }
+
+    func spawnArenaWave() {
+        enemies = []
+        arenaWave += 1
+        let cx: Float = 150
+        let cz: Float = -70
+        let palettes: [(SIMD3<Float>, SIMD3<Float>)] = [
+            (SIMD3<Float>(0.16, 0.5, 0.55), SIMD3<Float>(0.30, 0.26, 0.40)),
+            (SIMD3<Float>(0.55, 0.30, 0.60), SIMD3<Float>(0.25, 0.25, 0.30)),
+            (SIMD3<Float>(0.65, 0.45, 0.20), SIMD3<Float>(0.40, 0.30, 0.20))
+        ]
+        let count = min(3 + arenaWave, 8)
+        for k in 0..<count {
+            let a = Float(k) / Float(count) * Float.pi * 2 + Float(arenaWave)
+            let kind = k % 3 == 0 ? (arenaWave >= 2 ? 2 : 1) : k % 3
+            let pal = palettes[k % palettes.count]
+            spawnEnemy(atX: cx + cos(a) * 11, z: cz + sin(a) * 11,
+                       tier: 1.5 + Float(arenaWave) * 0.25, boss: false, kind: kind,
+                       torso: pal.0, pants: pal.1)
+        }
+        // Бот-дуэлянт: быстрый стрелок, держит дистанцию и бьёт сгустками.
+        spawnEnemy(atX: cx - 10, z: cz + 8, tier: 2.4, boss: false, kind: 3,
+                   torso: SIMD3<Float>(0.85, 0.65, 0.20), pants: SIMD3<Float>(0.25, 0.20, 0.30))
+        if !enemies.isEmpty {
+            enemies[enemies.count - 1].speed = 5.4
+            enemies[enemies.count - 1].damage = 8
+            enemies[enemies.count - 1].scale = 1.1
+        }
+        if arenaWave % 3 == 0 {
+            spawnEnemy(atX: cx, z: cz, tier: 2.2, boss: true,
+                       torso: SIMD3<Float>(0.35, 0.2, 0.5), pants: SIMD3<Float>(0.15, 0.12, 0.2))
+        }
+        if arenaWave > 1 {
+            stats.gems += 5
+            burst(at: playerPosition() + SIMD3<Float>(0, 1.5, 0), color: SIMD3<Float>(1, 0.85, 0.3), count: 18, speed: 5, life: 0.7, size: 0.18)
+            saveAll()
+        }
+    }
+
+    func updateMode(dt: Float) {
+        switch mode {
+        case .flight:
+            if jetMounted, let j = jet {
+                let jp = SIMD3<Float>(j.x, j.y, j.z)
+                for idx in rings.indices where !rings[idx].collected {
+                    if vecLength(jp - rings[idx].pos) < 3.4 {
+                        rings[idx].collected = true
+                        collectedRings += 1
+                        stats.gems += 2
+                        stats.money += 100
+                        stats.mastery += 3
+                        grantXPInternal(10)
+                        saveAll()
+                        flash(at: rings[idx].pos, color: SIMD3<Float>(1, 0.8, 0.25), size: 1.2)
+                        ringBurst(at: rings[idx].pos, radius: 3, color: SIMD3<Float>(1, 0.8, 0.25), count: 20)
+                        if collectedRings >= rings.count {
+                            ringRespawnTimer = 6
+                        }
+                    }
+                }
+            }
+            if ringRespawnTimer > 0 {
+                ringRespawnTimer -= dt
+                if ringRespawnTimer <= 0 {
+                    for i in rings.indices { rings[i].collected = false }
+                    collectedRings = 0
+                }
+            }
+        case .horror:
+            let pp = playerPosition() + SIMD3<Float>(0, 1, 0)
+            var idx = horrorOrbs.count - 1
+            while idx >= 0 {
+                if vecLength(pp - horrorOrbs[idx]) < 2.2 {
+                    let orbPos = horrorOrbs[idx]
+                    horrorOrbs.remove(at: idx)
+                    collectedSouls += 1
+                    stats.gems += 1
+                    flash(at: orbPos, color: SIMD3<Float>(0.45, 0.95, 1.0), size: 0.9)
+                    ringBurst(at: orbPos, radius: 2, color: SIMD3<Float>(0.45, 0.95, 1.0), count: 16)
+                    if collectedSouls >= 6 {
+                        stats.money += 1000
+                        grantXPInternal(60)
+                        saveAll()
+                        collectedSouls = 0
+                        makeHorrorOrbs()
+                        break
+                    }
+                }
+                idx -= 1
+            }
+        case .arena:
+            let anyAlive = enemies.contains { $0.deadTimer < 0 }
+            if !anyAlive {
+                arenaTimer -= dt
+                if arenaTimer <= 0 {
+                    spawnArenaWave()
+                    arenaTimer = 2
+                }
+            }
+        default:
+            break
+        }
+    }
+
+    // MARK: Mode visuals
+
+    func jetPart(origin: SIMD3<Float>, yaw: Float, pitch: Float, local: SIMD3<Float>,
+                 size: SIMD3<Float>, color: SIMD3<Float>, into vertices: inout [Vertex]) {
+        let world = origin + rotated(local, yaw: yaw, pitch: pitch, roll: 0)
+        addPartBox(center: world, size: size, color: color, yaw: yaw, pitch: pitch, into: &vertices)
+    }
+
+    func buildJet(_ j: FighterJet, into vertices: inout [Vertex]) {
+        let origin = SIMD3<Float>(j.x, j.y, j.z)
+        let steel = SIMD3<Float>(0.55, 0.62, 0.72)
+        let accent = SIMD3<Float>(0.20, 0.45, 0.85)
+        jetPart(origin: origin, yaw: j.yaw, pitch: j.pitch, local: SIMD3<Float>(0, 0, 0), size: SIMD3<Float>(1.1, 0.7, 5.2), color: steel, into: &vertices)
+        jetPart(origin: origin, yaw: j.yaw, pitch: j.pitch, local: SIMD3<Float>(0, 0.05, 3.1), size: SIMD3<Float>(0.65, 0.45, 1.6), color: SIMD3<Float>(0.75, 0.80, 0.88), into: &vertices)
+        jetPart(origin: origin, yaw: j.yaw, pitch: j.pitch, local: SIMD3<Float>(0, 0, 0.2), size: SIMD3<Float>(5.6, 0.22, 1.1), color: accent, into: &vertices)
+        jetPart(origin: origin, yaw: j.yaw, pitch: j.pitch, local: SIMD3<Float>(-2.7, 0, 0.2), size: SIMD3<Float>(0.5, 0.3, 0.9), color: SIMD3<Float>(0.95, 0.55, 0.15), into: &vertices)
+        jetPart(origin: origin, yaw: j.yaw, pitch: j.pitch, local: SIMD3<Float>(2.7, 0, 0.2), size: SIMD3<Float>(0.5, 0.3, 0.9), color: SIMD3<Float>(0.95, 0.55, 0.15), into: &vertices)
+        jetPart(origin: origin, yaw: j.yaw, pitch: j.pitch, local: SIMD3<Float>(0, 0.15, -2.5), size: SIMD3<Float>(2.2, 0.18, 0.8), color: accent, into: &vertices)
+        jetPart(origin: origin, yaw: j.yaw, pitch: j.pitch, local: SIMD3<Float>(0, 0.75, -2.5), size: SIMD3<Float>(0.18, 1.0, 0.8), color: SIMD3<Float>(0.95, 0.55, 0.15), into: &vertices)
+        jetPart(origin: origin, yaw: j.yaw, pitch: j.pitch, local: SIMD3<Float>(0, 0.55, 0.4), size: SIMD3<Float>(0.8, 0.45, 1.6), color: SIMD3<Float>(0.10, 0.14, 0.20), into: &vertices)
+        if jetMounted {
+            jetPart(origin: origin, yaw: j.yaw, pitch: j.pitch, local: SIMD3<Float>(0, 0.95, -0.2), size: SIMD3<Float>(0.5, 0.5, 0.5), color: SIMD3<Float>(1, 0.55, 0.15), into: &vertices)
+        }
+        let sp = vecLength(j.vel)
+        if sp > 4 {
+            let flame = min(1.6, sp * 0.03)
+            jetPart(origin: origin, yaw: j.yaw, pitch: j.pitch, local: SIMD3<Float>(0, 0, -2.8 - flame * 0.5), size: SIMD3<Float>(0.45, 0.45, flame), color: SIMD3<Float>(1, 0.62, 0.2), into: &vertices)
+        }
+    }
+
+    func buildPlacedBlocks(into vertices: inout [Vertex]) {
+        for b in placedBlocks {
+            addPartBox(center: blockCenter(b.gx, b.gz, b.level),
+                       size: SIMD3<Float>(1, 1, 1), color: buildBlockColor(b.type), into: &vertices)
+        }
+    }
+
+    func buildFlightRings(into vertices: inout [Vertex]) {
+        let gold = SIMD3<Float>(1.0, 0.8, 0.25)
+        for ring in rings where !ring.collected {
+            let right = SIMD3<Float>(cos(ring.yaw), 0, -sin(ring.yaw))
+            for k in 0..<10 {
+                let a = elapsed * 0.8 + Float(k) / 10 * Float.pi * 2
+                let p = ring.pos + right * (cos(a) * 3.0) + SIMD3<Float>(0, sin(a) * 3.0, 0)
+                addPartBox(center: p, size: SIMD3<Float>(0.55, 0.55, 0.55), color: gold, yaw: a, into: &vertices)
+            }
+        }
+    }
+
+    func buildHorrorOrbs(into vertices: inout [Vertex]) {
+        for (i, orb) in horrorOrbs.enumerated() {
+            let bob = orb + SIMD3<Float>(0, sin(elapsed * 2 + Float(i)) * 0.2, 0)
+            addPartBox(center: bob, size: SIMD3<Float>(0.9, 0.9, 0.9), color: SIMD3<Float>(0.10, 0.35, 0.40), yaw: elapsed * 3 + Float(i), into: &vertices)
+            addPartBox(center: bob, size: SIMD3<Float>(0.45, 0.45, 0.45), color: SIMD3<Float>(0.45, 0.95, 1.0), yaw: -elapsed * 4, into: &vertices)
+        }
+    }
+
     // MARK: Aim mode
 
     func toggleAimMode() {
@@ -1260,6 +1845,7 @@ final class Game {
     // MARK: Update
 
     func update(dt: Float, input: InputState) {
+        if isPaused { return }
         elapsed += dt
 
         // Camera input
@@ -1286,8 +1872,8 @@ final class Game {
 
         let riding = ridingId != nil
 
-        // Movement (skipped while riding a spear)
-        if !riding {
+        // Movement (skipped while riding a spear or flying the jet)
+        if !riding && !jetMounted {
             let fwdX = -sin(camYaw)
             let fwdZ = -cos(camYaw)
             let rightX = cos(camYaw)
@@ -1302,8 +1888,14 @@ final class Game {
             }
             var speed = 7.4 * mag * speedMultiplier
             if MeshBuilder.heightAt(x: playerX, z: playerZ) < -0.3 { speed *= 0.55 }
+            let oldX = playerX
+            let oldZ = playerZ
             playerX += (mx * speed + dashVelX) * dt
             playerZ += (mz * speed + dashVelZ) * dt
+            if mode == .build && isBlockedByBlock(playerX, playerZ) {
+                playerX = oldX
+                playerZ = oldZ
+            }
             moveBlend += (min(mag, 1) - moveBlend) * (1 - exp(-10 * dt))
             if mag > 0.12 {
                 playerYaw = turnToward(playerYaw, atan2(mx, mz), dt * 12)
@@ -1312,6 +1904,7 @@ final class Game {
         } else {
             moveBlend += (0 - moveBlend) * (1 - exp(-10 * dt))
         }
+        updateJet(dt: dt, input: input)
         let dashDecay = exp(-4.5 * dt)
         dashVelX *= dashDecay
         dashVelZ *= dashDecay
@@ -1319,11 +1912,11 @@ final class Game {
         // Jump / gravity
         if input.jumpQueued {
             input.jumpQueued = false
-            if !riding && jumpOffset <= 0.001 && vy == 0 {
+            if !riding && !jetMounted && jumpOffset <= 0.001 && vy == 0 {
                 vy = 8.4
             }
         }
-        if vy != 0 || jumpOffset > 0 {
+        if !jetMounted && (vy != 0 || jumpOffset > 0) {
             vy -= 22 * dt
             jumpOffset += vy * dt
             if jumpOffset <= 0 {
@@ -1332,10 +1925,21 @@ final class Game {
             }
         }
 
-        // Melee attack
+        // Melee attack (in build mode the attack button removes a block,
+        // in the jet it fires a homing rocket)
         if input.attackQueued {
             input.attackQueued = false
-            if attackCooldown <= 0 && !riding {
+            if mode == .build {
+                if attackCooldown <= 0 {
+                    attackCooldown = 0.25
+                    removeBlock()
+                }
+            } else if jetMounted {
+                if castCooldown <= 0 {
+                    castCooldown = 0.5
+                    spawnJetRocket()
+                }
+            } else if attackCooldown <= 0 && !riding {
                 swingTimer = 0
                 attackCooldown = 0.45
                 applyMelee()
@@ -1348,6 +1952,7 @@ final class Game {
         updateProjectiles(dt: dt, input: input)
         updateParticles(dt: dt)
         updatePortals()
+        updateMode(dt: dt)
         computeAimPoint(dt: dt)
     }
 
@@ -1524,7 +2129,7 @@ final class Game {
                     p.vel = vecNormalized(p.vel * (1 - k) + desired * k) * speed
                 }
                 burst(at: p.pos, color: elementColor(p.element), count: 1, speed: 0.5, life: 0.28, size: 0.13 * p.size)
-            } else if p.kind == 0 || p.kind == 1 || p.kind == 5 {
+            } else if p.kind == 0 || p.kind == 1 || p.kind == 5 || p.kind == 6 {
                 burst(at: p.pos, color: elementColor(p.element), count: 1, speed: 0.5, life: 0.25, size: 0.12 * p.size)
             }
 
@@ -1636,7 +2241,7 @@ final class Game {
     }
 
     func updatePortals() {
-        if portalCooldown > 0 || ridingId != nil { return }
+        if portalCooldown > 0 || ridingId != nil || jetMounted { return }
         let dA = sqrt((playerX - portalAX) * (playerX - portalAX) + (playerZ - portalAZ) * (playerZ - portalAZ))
         let dB = sqrt((playerX - portalBX) * (playerX - portalBX) + (playerZ - portalBZ) * (playerZ - portalBZ))
         if dA < 2.4 {
@@ -1686,6 +2291,12 @@ final class Game {
                        color: SIMD3<Float>(1.0, 0.92, 0.45),
                        yaw: elapsed * 5, pitch: -elapsed * 4, into: &vertices)
         }
+        if let jet = jet {
+            buildJet(jet, into: &vertices)
+        }
+        buildPlacedBlocks(into: &vertices)
+        buildFlightRings(into: &vertices)
+        buildHorrorOrbs(into: &vertices)
         for e in enemies {
             buildEnemy(e, into: &vertices)
         }
@@ -1720,6 +2331,7 @@ final class Game {
     }
 
     func buildPlayer(into vertices: inout [Vertex]) {
+        if jetMounted { return }
         let origin = playerPosition()
         let yaw = playerYaw
         let legSwing = sin(walkPhase) * 0.55 * moveBlend
@@ -1922,6 +2534,13 @@ final class Game {
                        color: SIMD3<Float>(0.92, 0.94, 0.98), yaw: yawOfVel, pitch: pitchOfVel, into: &vertices)
             addPartBox(center: p.pos - dir * (0.95 * s), size: SIMD3<Float>(0.7 * s, 0.12 * s, 0.16 * s),
                        color: elementColor(p.element), yaw: yawOfVel, pitch: pitchOfVel, into: &vertices)
+        } else if p.kind == 6 {
+            // Jet gun tracer
+            let pitchOfVel = -asin(max(-1, min(1, p.vel.y / max(vecLength(p.vel), 0.001))))
+            addPartBox(center: p.pos, size: SIMD3<Float>(0.16 * s, 0.16 * s, 1.5 * s),
+                       color: SIMD3<Float>(1.0, 0.72, 0.22), yaw: yawOfVel, pitch: pitchOfVel, into: &vertices)
+            addPartBox(center: p.pos, size: SIMD3<Float>(0.09 * s, 0.09 * s, 0.9 * s),
+                       color: SIMD3<Float>(1.0, 0.95, 0.8), yaw: yawOfVel, pitch: pitchOfVel, into: &vertices)
         } else {
             let col = elementColor(p.element)
             let spin = elapsed * 9 + Float(p.id)

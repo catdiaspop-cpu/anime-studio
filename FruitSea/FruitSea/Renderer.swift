@@ -223,7 +223,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         reusableUniforms[32] = eye.x
         reusableUniforms[33] = eye.y
         reusableUniforms[34] = eye.z
-        reusableUniforms[35] = 0
+        reusableUniforms[35] = game.mode == .horror ? 0.055 : 0.006
         reusableUniforms.withUnsafeBytes { source in
             if let baseAddress = source.baseAddress {
                 uniformBuffer.contents().copyMemory(

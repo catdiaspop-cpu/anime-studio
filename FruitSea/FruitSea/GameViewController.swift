@@ -26,6 +26,10 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
 
     private var adminPanel: AdminPanelView?
     private var constructorPanel: AbilityConstructorView?
+    private var hubView: HubView!
+    private var hubButton: UIButton!
+    private var horrorOverlay: UIView!
+    private var horrorGradient: CAGradientLayer!
 
     private enum AbilityChoice {
         case fire
@@ -74,6 +78,24 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         hudView.autoresizingMask = UIView.AutoresizingMask([.flexibleWidth, .flexibleHeight])
         hudView.isUserInteractionEnabled = false
         view.addSubview(hudView)
+        horrorOverlay = UIView(frame: view.bounds)
+        horrorOverlay.autoresizingMask = UIView.AutoresizingMask([.flexibleWidth, .flexibleHeight])
+        horrorOverlay.isUserInteractionEnabled = false
+        horrorOverlay.isHidden = true
+        horrorGradient = CAGradientLayer()
+        horrorGradient.type = .radial
+        horrorGradient.startPoint = CGPoint(x: 0.5, y: 0.5)
+        horrorGradient.endPoint = CGPoint(x: 1.05, y: 1.05)
+        horrorGradient.colors = [
+            UIColor.clear.cgColor,
+            UIColor.clear.cgColor,
+            UIColor.black.withAlphaComponent(0.55).cgColor,
+            UIColor.black.withAlphaComponent(0.92).cgColor
+        ]
+        horrorGradient.locations = [0.0, 0.45, 0.75, 1.0]
+        horrorGradient.frame = view.bounds
+        horrorOverlay.layer.addSublayer(horrorGradient)
+        view.insertSubview(horrorOverlay, belowSubview: hudView)
 
         // Joystick visuals
         joyBase.backgroundColor = UIColor(white: 1, alpha: 0.10)
@@ -142,7 +164,25 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         constructButton.addTarget(self, action: #selector(toggleConstructor), for: .touchUpInside)
         view.addSubview(constructButton)
 
+        hubButton = makePillButton(title: "🏠 ХАБ")
+        hubButton.addTarget(self, action: #selector(toggleHub), for: .touchUpInside)
+        view.addSubview(hubButton)
+
         refreshAbilities()
+        hubView = HubView()
+        hubView.frame = view.bounds
+        hubView.autoresizingMask = UIView.AutoresizingMask([.flexibleWidth, .flexibleHeight])
+        hubView.onSelect = { [weak self] mode in
+            self?.enterMode(mode)
+        }
+        hubView.onCancel = { [weak self] in
+            guard let self = self else { return }
+            self.resetJoystick()
+            self.hubView?.removeFromSuperview()
+            self.renderer?.game.isPaused = false
+        }
+        view.addSubview(hubView)
+        renderer?.game.isPaused = true
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.resetJoystick()
         }
@@ -159,6 +199,15 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
                 quest: game.questDescription(),
                 hurt: min(1, game.hurtFlash * 3)
             )
+            self.horrorOverlay?.isHidden = game.mode != .horror
+            if game.mode == .horror {
+                self.horrorOverlay?.alpha = CGFloat(0.88 + 0.08 * sin(game.elapsed * 13) * sin(game.elapsed * 7.3))
+            }
+            if game.mode == .flight {
+                self.abilityButton.setTitle(game.jetMounted ? "🔫" : "✈️", for: .normal)
+            } else if game.mode == .build {
+                self.abilityButton.setTitle("🧱", for: .normal)
+            }
             self.aimButton.backgroundColor = game.aimMode ? UIColor(red: 0.2, green: 0.7, blue: 0.9, alpha: 0.55) : UIColor(white: 1, alpha: 0.16)
             self.crosshairLabel.isHidden = !game.aimMode
             self.abilityButton.alpha = game.castCooldown > 0 ? 0.55 : 1
@@ -186,6 +235,8 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         abilityNameLabel.frame = CGRect(x: w - 220, y: h - 306, width: 150, height: 18)
 
         adminButton.frame = CGRect(x: w - 118, y: safeTop + 10, width: 104, height: 34)
+        hubButton.frame = CGRect(x: 14, y: safeTop + 10, width: 96, height: 34)
+        horrorGradient?.frame = view.bounds
         constructButton.frame = CGRect(x: w - 142, y: safeTop + 52, width: 128, height: 34)
 
         if joystickTouch == nil {
@@ -313,10 +364,19 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     @objc private func pressDash() {
-        renderer?.game.tryDash()
+        if let game = renderer?.game, game.mode == .flight && game.jetMounted {
+            game.dismountJet()
+        } else {
+            renderer?.game.tryDash()
+        }
     }
 
     @objc private func cycleAbility() {
+        if let game = renderer?.game, game.mode == .build {
+            game.cycleBuildBlock()
+            abilityNameLabel.text = "\(game.buildBlockType + 1)/5 · \(game.buildBlockName())"
+            return
+        }
         if abilityChoices.isEmpty { return }
         abilityIndex = (abilityIndex + 1) % abilityChoices.count
         UserDefaults.standard.set(abilityIndex, forKey: "fruitsea_ability_index_v1")
@@ -324,6 +384,10 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     @objc private func pressAbility() {
+        if let game = renderer?.game, game.mode == .flight || game.mode == .build {
+            game.primaryAction()
+            return
+        }
         guard let game = renderer?.game, abilityChoices.indices.contains(abilityIndex) else { return }
         switch abilityChoices[abilityIndex] {
         case .fire:
@@ -420,6 +484,36 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         renderer?.game.toggleAimMode()
     }
 
+    // MARK: Hub
+
+    private func enterMode(_ mode: GameMode) {
+        guard let game = renderer?.game else { return }
+        resetJoystick()
+        game.setMode(mode)
+        game.isPaused = false
+        hubView?.removeFromSuperview()
+        refreshAbilities()
+        if mode == .build {
+            abilityNameLabel.text = "\(game.buildBlockType + 1)/5 · \(game.buildBlockName())"
+        } else if mode == .flight {
+            abilityNameLabel.text = "Истребитель"
+        }
+    }
+
+    @objc private func toggleHub() {
+        guard let game = renderer?.game else { return }
+        if hubView?.superview != nil {
+            hubView?.removeFromSuperview()
+            game.isPaused = false
+        } else {
+            resetJoystick()
+            game.isPaused = true
+            game.aimMode = false
+            game.aimPoint = nil
+            view.addSubview(hubView)
+        }
+    }
+
     // MARK: Panels
 
     @objc private func toggleAdmin() {
@@ -446,6 +540,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     @objc private func editCurrentAbility(_ gesture: UILongPressGestureRecognizer) {
+        if let game = renderer?.game, game.mode == .flight || game.mode == .build { return }
         guard gesture.state == .began, constructorPanel == nil else { return }
         presentConstructor(editIndex: currentCustomIndex())
     }
