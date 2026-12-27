@@ -303,9 +303,9 @@ enum MeshBuilder {
 
     static func heightAt(x: Float, z: Float) -> Float {
         let h1 = islandHeight(x: x, z: z, centerX: 0, centerZ: 0,
-                              peak: 7, sigma: 20, fallStart: 24, fallEnd: 42)
+                              peak: 8, sigma: 27, fallStart: 36, fallEnd: 58)
         let h2 = islandHeight(x: x, z: z, centerX: 150, centerZ: -70,
-                              peak: 9, sigma: 15, fallStart: 18, fallEnd: 32)
+                              peak: 9, sigma: 21, fallStart: 28, fallEnd: 46)
         return max(h1, h2)
     }
 
@@ -480,38 +480,46 @@ enum MeshBuilder {
     }
 
     static func buildTerrain(into vertices: inout [Vertex]) {
-        let minX: Float = -56
-        let maxX: Float = 196
-        let minZ: Float = -118
-        let maxZ: Float = 56
+        let minX: Float = -64
+        let maxX: Float = 204
+        let minZ: Float = -124
+        let maxZ: Float = 64
         let step: Float = 2.0
         let cellsX = Int((maxX - minX) / step)
         let cellsZ = Int((maxZ - minZ) / step)
-        func vertex(_ i: Int, _ j: Int) -> Vertex {
-            let x = minX + Float(i) * step
+        // Precompute grid vertices once; each interior corner is shared by up
+        // to 4 quads, so this avoids 4x redundant heightAt/normal work.
+        var grid: [Vertex] = []
+        grid.reserveCapacity((cellsX + 1) * (cellsZ + 1))
+        let e: Float = 0.6
+        for j in 0...cellsZ {
             let z = minZ + Float(j) * step
-            let y = heightAt(x: x, z: z)
-            let e: Float = 0.6
-            let dhdx = (heightAt(x: x + e, z: z) - heightAt(x: x - e, z: z)) / (2 * e)
-            let dhdz = (heightAt(x: x, z: z + e) - heightAt(x: x, z: z - e)) / (2 * e)
-            let normal = vecNormalized(SIMD3<Float>(-dhdx, 1, -dhdz))
-            let slope = sqrt(dhdx * dhdx + dhdz * dhdz)
-            return Vertex(
-                position: SIMD3<Float>(x, y, z),
-                normal: normal,
-                color: terrainColor(height: y, slope: slope, x: x, z: z)
-            )
+            for i in 0...cellsX {
+                let x = minX + Float(i) * step
+                let y = heightAt(x: x, z: z)
+                let dhdx = (heightAt(x: x + e, z: z) - heightAt(x: x - e, z: z)) / (2 * e)
+                let dhdz = (heightAt(x: x, z: z + e) - heightAt(x: x, z: z - e)) / (2 * e)
+                let normal = vecNormalized(SIMD3<Float>(-dhdx, 1, -dhdz))
+                let slope = sqrt(dhdx * dhdx + dhdz * dhdz)
+                grid.append(Vertex(
+                    position: SIMD3<Float>(x, y, z),
+                    normal: normal,
+                    color: terrainColor(height: y, slope: slope, x: x, z: z)
+                ))
+            }
         }
+        let row = cellsX + 1
         for j in 0..<cellsZ {
             for i in 0..<cellsX {
-                let a = vertex(i, j)
-                let b = vertex(i + 1, j)
-                let c = vertex(i + 1, j + 1)
-                let d = vertex(i, j + 1)
+                let a = grid[j * row + i]
+                let b = grid[j * row + i + 1]
+                let c = grid[(j + 1) * row + i + 1]
+                let d = grid[(j + 1) * row + i]
                 vertices.append(contentsOf: [a, b, c, a, c, d])
             }
         }
     }
+
     static func buildScenery(into vertices: inout [Vertex]) {
         house(atX: -9, z: 5, rotY: 0.25,
               wallColor: SIMD3<Float>(0.92, 0.88, 0.78),
@@ -543,13 +551,13 @@ enum MeshBuilder {
                into: &vertices)
 
         // Trees
-        let treeSpots: [(Float, Float)] = [(-14, -3), (-5, -12), (7, 9), (14, 3), (-3, 13), (3, -9)]
+        let treeSpots: [(Float, Float)] = [(-14, -3), (-5, -12), (7, 9), (14, 3), (-3, 13), (3, -9), (-26, 8), (24, -14), (-8, 24), (12, 28)]
         for (x, z) in treeSpots {
             tree(atX: x, z: z, into: &vertices)
         }
 
         // Rocks
-        let rockSpots: [(Float, Float, Float)] = [(-12, 9, 1.2), (12, 10, 0.9), (4, -15, 1.4)]
+        let rockSpots: [(Float, Float, Float)] = [(-12, 9, 1.2), (12, 10, 0.9), (4, -15, 1.4), (-30, -14, 1.5), (36, 8, 1.2)]
         for (x, z, s) in rockSpots {
             let g = heightAt(x: x, z: z)
             addEllipsoid(center: SIMD3<Float>(x, g + s * 0.3, z),
@@ -643,7 +651,7 @@ enum MeshBuilder {
     }
 
     static func buildExtraScenery(into vertices: inout [Vertex]) {
-        let palmSpots: [(Float, Float)] = [(-18, 6), (18, -10), (-4, 18), (24, 6), (138, -58)]
+        let palmSpots: [(Float, Float)] = [(-18, 6), (18, -10), (-4, 18), (24, 6), (138, -58), (-32, -6), (34, 16), (4, 36), (120, -50)]
         for (x, z) in palmSpots {
             let g = heightAt(x: x, z: z) - 0.15
             addCylinder(base: SIMD3<Float>(x, g, z), radius: 0.22, height: 3.4,
@@ -653,13 +661,13 @@ enum MeshBuilder {
             addEllipsoid(center: SIMD3<Float>(x + 0.4, g + 3.2, z + 0.2), radii: SIMD3<Float>(0.22, 0.22, 0.22),
                          color: SIMD3<Float>(0.40, 0.28, 0.16), into: &vertices)
         }
-        let bushSpots: [(Float, Float)] = [(-10, 12), (8, -14), (20, 2), (-16, -12), (146, -84), (168, -66)]
+        let bushSpots: [(Float, Float)] = [(-10, 12), (8, -14), (20, 2), (-16, -12), (146, -84), (168, -66), (30, 14), (-26, -20), (18, -30), (168, -88)]
         for (x, z) in bushSpots {
             let g = heightAt(x: x, z: z)
             addEllipsoid(center: SIMD3<Float>(x, g + 0.45, z), radii: SIMD3<Float>(0.9, 0.6, 0.9),
                          color: SIMD3<Float>(0.22, 0.45, 0.22), into: &vertices)
         }
-        let flowerSpots: [(Float, Float)] = [(-6, 8), (3, 14), (12, 4), (-13, -4), (7, -7), (149, -64), (158, -75)]
+        let flowerSpots: [(Float, Float)] = [(-6, 8), (3, 14), (12, 4), (-13, -4), (7, -7), (149, -64), (158, -75), (-24, 16), (28, 20), (126, -86)]
         let flowerColors: [SIMD3<Float>] = [SIMD3<Float>(0.95, 0.4, 0.55), SIMD3<Float>(0.98, 0.8, 0.3), SIMD3<Float>(0.95, 0.95, 0.95)]
         for (idx, spot) in flowerSpots.enumerated() {
             let (x, z) = spot
@@ -733,7 +741,7 @@ enum MeshBuilder {
             tree(atX: x, z: z, into: &vertices)
         }
 
-        let rockSpots: [(Float, Float, Float)] = [(140, -80, 1.3), (164, -62, 1.0), (150, -70, 0.8)]
+        let rockSpots: [(Float, Float, Float)] = [(140, -80, 1.3), (164, -62, 1.0), (150, -70, 0.8), (128, -84, 1.1)]
         for (x, z, s) in rockSpots {
             let g = heightAt(x: x, z: z)
             addEllipsoid(center: SIMD3<Float>(x, g + s * 0.3, z),

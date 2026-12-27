@@ -91,6 +91,7 @@ struct Projectile {
     var split: Bool = false
     var didSplit: Bool = false
     var homingStrength: Float = 1
+    var hitIds: [Int] = []
 }
 
 struct AbilityBlock: Codable {
@@ -188,10 +189,10 @@ final class Game {
     var portalCooldown: Float = 0
     var aimMode: Bool = false
     var aimPoint: SIMD3<Float>? = nil
-    let portalAX: Float = 16
-    let portalAZ: Float = 10
-    let portalBX: Float = 134
-    let portalBZ: Float = -60
+    let portalAX: Float = 27
+    let portalAZ: Float = 11
+    let portalBX: Float = 121
+    let portalBZ: Float = -53
 
     init() {
         camYaw = playerYaw + Float.pi
@@ -397,14 +398,14 @@ final class Game {
             (SIMD3<Float>(0.65, 0.45, 0.20), SIMD3<Float>(0.40, 0.30, 0.20)),
             (SIMD3<Float>(0.30, 0.55, 0.30), SIMD3<Float>(0.35, 0.30, 0.28))
         ]
-        let spots1: [(Float, Float)] = [(-6, 2), (12, -2), (-12, -8), (0, -6), (15, 9), (-4, 14)]
-        let kinds1: [Int] = [0, 1, 0, 1, 0, 0]
+        let spots1: [(Float, Float)] = [(-6, 2), (12, -2), (-12, -8), (0, -6), (15, 9), (-4, 14), (-20, 14), (26, -16)]
+        let kinds1: [Int] = [0, 1, 0, 1, 0, 0, 0, 1]
         for (idx, spot) in spots1.enumerated() {
             let pal = palettes[idx % palettes.count]
             spawnEnemy(atX: spot.0, z: spot.1, tier: 1, boss: false, kind: kinds1[idx], torso: pal.0, pants: pal.1)
         }
-        let spots2: [(Float, Float)] = [(140, -66), (158, -62), (146, -80), (162, -74), (136, -76)]
-        let kinds2: [Int] = [0, 3, 2, 1, 3]
+        let spots2: [(Float, Float)] = [(140, -66), (158, -62), (146, -80), (162, -74), (136, -76), (128, -58), (172, -84)]
+        let kinds2: [Int] = [0, 3, 2, 1, 3, 1, 3]
         for (idx, spot) in spots2.enumerated() {
             let pal = palettes[(idx + 1) % palettes.count]
             spawnEnemy(atX: spot.0, z: spot.1, tier: 1.7, boss: false, kind: kinds2[idx], torso: pal.0, pants: pal.1)
@@ -765,8 +766,9 @@ final class Game {
         let dz = point.z - playerZ
         let dist = sqrt(dx * dx + dz * dz)
         if dist > 0.5 {
-            dashVelX = dx / dist * 36
-            dashVelZ = dz / dist * 36
+            let pullSpeed = min(38, max(10, dist * 3.2))
+            dashVelX = dx / dist * pullSpeed
+            dashVelZ = dz / dist * pullSpeed
         }
         burst(at: point, color: color, count: 10, speed: 4)
     }
@@ -1176,15 +1178,15 @@ final class Game {
             if MeshBuilder.heightAt(x: playerX, z: playerZ) < -0.3 { speed *= 0.55 }
             playerX += (mx * speed + dashVelX) * dt
             playerZ += (mz * speed + dashVelZ) * dt
-            moveBlend += (min(mag, 1) - moveBlend) * min(1, dt * 10)
+            moveBlend += (min(mag, 1) - moveBlend) * (1 - exp(-10 * dt))
             if mag > 0.12 {
                 playerYaw = turnToward(playerYaw, atan2(mx, mz), dt * 12)
             }
             walkPhase += dt * speed * 1.7
         } else {
-            moveBlend += (0 - moveBlend) * min(1, dt * 10)
+            moveBlend += (0 - moveBlend) * (1 - exp(-10 * dt))
         }
-        let dashDecay = max(0, 1 - 5 * dt)
+        let dashDecay = exp(-4.5 * dt)
         dashVelX *= dashDecay
         dashVelZ *= dashDecay
 
@@ -1196,8 +1198,8 @@ final class Game {
             }
         }
         if vy != 0 || jumpOffset > 0 {
-            jumpOffset += vy * dt
             vy -= 22 * dt
+            jumpOffset += vy * dt
             if jumpOffset <= 0 {
                 jumpOffset = 0
                 vy = 0
@@ -1252,7 +1254,7 @@ final class Game {
             }
             e.x += e.knockX * dt
             e.z += e.knockZ * dt
-            let kd = max(0, 1 - 8 * dt)
+            let kd = exp(-7 * dt)
             e.knockX *= kd
             e.knockZ *= kd
 
@@ -1310,107 +1312,166 @@ final class Game {
                 }
             }
 
-            let d1 = sqrt(e.x * e.x + e.z * e.z)
+            let d1Sq = e.x * e.x + e.z * e.z
             let d2dx = e.x - 150
             let d2dz = e.z + 70
-            let d2 = sqrt(d2dx * d2dx + d2dz * d2dz)
-            if d1 > 42 && d2 > 36 {
+            let d2Sq = d2dx * d2dx + d2dz * d2dz
+            if d1Sq > 58 * 58 && d2Sq > 46 * 46 {
                 e.x = e.spawnX
                 e.z = e.spawnZ
             }
             enemies[i] = e
+        }
+        // Soft separation so enemies don't stack inside each other.
+        for a in enemies.indices where enemies[a].deadTimer < 0 {
+            for b in (a + 1)..<enemies.count where enemies[b].deadTimer < 0 {
+                let dx = enemies[b].x - enemies[a].x
+                let dz = enemies[b].z - enemies[a].z
+                let minDist = 0.85 * (enemies[a].scale + enemies[b].scale)
+                let distSq = dx * dx + dz * dz
+                if distSq < minDist * minDist && distSq > 0.0001 {
+                    let dist = sqrt(distSq)
+                    let push = (minDist - dist) * 0.5
+                    let nx = dx / dist
+                    let nz = dz / dist
+                    enemies[a].x -= nx * push
+                    enemies[a].z -= nz * push
+                    enemies[b].x += nx * push
+                    enemies[b].z += nz * push
+                }
+            }
         }
     }
 
     func updateProjectiles(dt: Float, input: InputState) {
         var i = projectiles.count - 1
         let centers = enemies.indices.map { enemyCenter($0) }
+        // Substepped integration (max ~0.01s per step): fast shots can't tunnel
+        // through enemies or terrain slopes when the frame rate dips.
+        let steps = max(1, Int((dt / 0.01).rounded(.up)))
+        let subDt = dt / Float(steps)
         while i >= 0 {
             var p = projectiles[i]
             p.life -= dt
 
-            // Riding a spear: steer it, player stands on it
+            // Riding a spear: smooth vector steering, frame-rate independent.
+            // Horizontal velocity eases toward the camera-relative heading
+            // (stickX tilts it, stickY throttles speed). Vertically the spear
+            // climbs/dives with stickY plus a soft terrain-follow spring with a
+            // ceiling, so it glides over slopes instead of snapping.
             if p.kind == 2 && ridingId == p.id {
-                let desiredYaw = camYaw + Float.pi + input.stickX * 1.2
-                let curYaw = atan2(p.vel.z, p.vel.x)
-                let newYaw = turnToward(curYaw, desiredYaw, dt * 2.6)
-                let sp = max(16.0, vecLength(SIMD3<Float>(p.vel.x, 0, p.vel.z)))
-                let targetY = max(MeshBuilder.heightAt(x: p.pos.x, z: p.pos.z) + 1.5, 2.4)
-                let velY = min(max((targetY - p.pos.y) * 4, -9), 9)
-                p.vel = SIMD3<Float>(sin(newYaw) * sp, velY, cos(newYaw) * sp)
-                playerX = p.pos.x
-                playerZ = p.pos.z
-                let gy = MeshBuilder.heightAt(x: playerX, z: playerZ)
-                jumpOffset = max(0.35, p.pos.y - gy)
+                let groundY0 = MeshBuilder.heightAt(x: p.pos.x, z: p.pos.z)
+                let desiredYaw = camYaw + Float.pi + input.stickX * 0.9
+                let desiredDir = SIMD3<Float>(sin(desiredYaw), 0, cos(desiredYaw))
+                let curHoriz = SIMD3<Float>(p.vel.x, 0, p.vel.z)
+                let curSpeed = max(vecLength(curHoriz), 1)
+                let targetSpeed = min(max(curSpeed + (-input.stickY) * 20 * dt, 15), 44)
+                let steerK = 1 - exp(-3.2 * dt)
+                var horiz = curHoriz + (desiredDir * targetSpeed - curHoriz) * steerK
+                let horizLen = vecLength(horiz)
+                if horizLen > 0.001 {
+                    horiz = horiz / horizLen * targetSpeed
+                }
+                var velY = -input.stickY * 9
+                let floorY = groundY0 + 1.2
+                if p.pos.y < floorY + 1.8 {
+                    velY += (floorY + 1.8 - p.pos.y) * 4
+                }
+                let ceilY = groundY0 + 22
+                if p.pos.y > ceilY {
+                    velY -= (p.pos.y - ceilY) * 2.5
+                }
+                velY = min(max(velY, -13), 15)
+                let velYK = 1 - exp(-4.5 * dt)
+                p.vel = SIMD3<Float>(horiz.x, p.vel.y + (velY - p.vel.y) * velYK, horiz.z)
                 vy = 0
-                playerYaw = newYaw
+                playerYaw = atan2(p.vel.x, p.vel.z)
                 burst(at: p.pos, color: elementColor(p.element), count: 1, speed: 0.6, life: 0.3, size: 0.14 * p.size)
             } else if p.kind == 4 {
                 p.vel.y = 0
-                p.pos.y = MeshBuilder.heightAt(x: p.pos.x, z: p.pos.z) + 0.65 * p.size
                 burst(at: p.pos, color: elementColor(p.element), count: 1, speed: 0.8, life: 0.3, size: 0.16 * p.size)
             } else if p.homing {
                 if let targetPos = nearestEnemyPos(to: p.pos, range: 30, centers: centers) {
                     let speed = vecLength(p.vel)
                     let desired = vecNormalized(targetPos - p.pos) * speed
-                    let k = min(0.5, 0.18 * p.homingStrength)
+                    let k = 1 - exp(-9 * p.homingStrength * dt)
                     p.vel = vecNormalized(p.vel * (1 - k) + desired * k) * speed
                 }
                 burst(at: p.pos, color: elementColor(p.element), count: 1, speed: 0.5, life: 0.28, size: 0.13 * p.size)
             }
 
-            p.pos = p.pos + p.vel * dt
-
             var consumed = false
             var anchorEnemyIndex = -1
             if p.life <= 0 { consumed = true }
-            let groundY = MeshBuilder.heightAt(x: p.pos.x, z: p.pos.z)
-            if p.kind != 4 && p.pos.y < groundY + 0.25 {
-                p.pos.y = groundY + 0.25
-                consumed = true
-            }
-            if !consumed && p.kind == 3 {
-                let pc = playerPosition() + SIMD3<Float>(0, 1, 0)
-                if vecLength(p.pos - pc) < 1.15 {
-                    damagePlayer(p.damage)
-                    burst(at: p.pos, color: SIMD3<Float>(0.4, 0.9, 0.35), count: 8, speed: 3)
-                    consumed = true
-                }
-            }
-            if !consumed && p.kind != 3 {
-                for ei in enemies.indices where enemies[ei].deadTimer < 0 {
-                    let c = centers[ei]
-                    let d = vecLength(p.pos - c)
-                    if d < 1.25 * enemies[ei].scale * p.size + 0.4 {
-                        if p.kind == 2 {
-                            consumed = true
-                        } else if p.kind == 1 {
-                            anchorEnemyIndex = ei
-                            consumed = true
-                        } else {
-                            damageEnemy(ei, damage: p.damage, knockX: p.vel.x * 0.25, knockZ: p.vel.z * 0.25, element: p.element)
-                            if p.split && !p.didSplit {
-                                p.didSplit = true
-                                spawnSplit(from: c, baseVel: p.vel, damage: p.damage * 0.6, size: p.size * 0.7, element: p.element)
-                            }
-                            if p.pierce > 0 {
-                                p.pierce -= 1
-                            } else {
-                                consumed = true
-                            }
-                        }
+
+            var stepIndex = 0
+            while !consumed && stepIndex < steps {
+                stepIndex += 1
+                p.pos = p.pos + p.vel * subDt
+                if p.kind == 4 {
+                    p.pos.y = MeshBuilder.heightAt(x: p.pos.x, z: p.pos.z) + 0.65 * p.size
+                } else {
+                    let groundY = MeshBuilder.heightAt(x: p.pos.x, z: p.pos.z)
+                    if p.pos.y < groundY + 0.25 {
+                        p.pos.y = groundY + 0.25
+                        consumed = true
                         break
+                    }
+                }
+                if p.kind == 3 {
+                    let pc = playerPosition() + SIMD3<Float>(0, 1, 0)
+                    let dx = p.pos.x - pc.x
+                    let dy = p.pos.y - pc.y
+                    let dz = p.pos.z - pc.z
+                    if dx * dx + dy * dy + dz * dz < 1.32 {
+                        damagePlayer(p.damage)
+                        burst(at: p.pos, color: SIMD3<Float>(0.4, 0.9, 0.35), count: 8, speed: 3)
+                        consumed = true
+                        break
+                    }
+                } else {
+                    for ei in enemies.indices where enemies[ei].deadTimer < 0 {
+                        if p.hitIds.contains(ei) { continue }
+                        let c = centers[ei]
+                        let dx = p.pos.x - c.x
+                        let dy = p.pos.y - c.y
+                        let dz = p.pos.z - c.z
+                        let hitR = 1.25 * enemies[ei].scale * p.size + 0.4
+                        if dx * dx + dy * dy + dz * dz < hitR * hitR {
+                            if p.kind == 2 {
+                                consumed = true
+                            } else if p.kind == 1 {
+                                anchorEnemyIndex = ei
+                                consumed = true
+                            } else {
+                                damageEnemy(ei, damage: p.damage, knockX: p.vel.x * 0.25, knockZ: p.vel.z * 0.25, element: p.element)
+                                p.hitIds.append(ei)
+                                if p.split && !p.didSplit {
+                                    p.didSplit = true
+                                    spawnSplit(from: c, baseVel: p.vel, damage: p.damage * 0.6, size: p.size * 0.7, element: p.element)
+                                }
+                                if p.pierce > 0 {
+                                    p.pierce -= 1
+                                } else {
+                                    consumed = true
+                                }
+                            }
+                            break
+                        }
                     }
                 }
             }
 
             if consumed {
                 if p.kind == 2 {
-                    explodeSpear(at: p.pos, damage: p.damage, size: p.size, element: p.element)
                     if ridingId == p.id {
+                        playerX = p.pos.x
+                        playerZ = p.pos.z
+                        jumpOffset = max(0.2, p.pos.y - MeshBuilder.heightAt(x: p.pos.x, z: p.pos.z))
                         ridingId = nil
                         vy = 6.5
                     }
+                    explodeSpear(at: p.pos, damage: p.damage, size: p.size, element: p.element)
                 } else if p.kind == 1 {
                     if anchorEnemyIndex >= 0 {
                         let dirToPlayer = vecNormalized(SIMD3<Float>(playerX - p.pos.x, 0, playerZ - p.pos.z))
@@ -1425,6 +1486,12 @@ final class Game {
                 }
                 projectiles.remove(at: i)
             } else {
+                if p.kind == 2 && ridingId == p.id {
+                    playerX = p.pos.x
+                    playerZ = p.pos.z
+                    jumpOffset = max(0.2, p.pos.y - MeshBuilder.heightAt(x: p.pos.x, z: p.pos.z))
+                    vy = 0
+                }
                 projectiles[i] = p
             }
             i -= 1
@@ -1695,14 +1762,15 @@ final class Game {
             addPartBox(center: p.pos + dir * (0.5 * s), size: SIMD3<Float>(0.2 * s, 0.2 * s, 0.3 * s),
                        color: SIMD3<Float>(0.75, 0.78, 0.85), yaw: yawOfVel, into: &vertices)
         } else if p.kind == 2 {
-            // Spear you ride
+            // Spear you ride (shaft pitched along the velocity vector)
             let dir = vecNormalized(p.vel)
+            let pitchOfVel = -asin(max(-1, min(1, p.vel.y / max(vecLength(p.vel), 0.001))))
             addPartBox(center: p.pos, size: SIMD3<Float>(0.16 * s, 0.16 * s, 2.4 * s),
-                       color: SIMD3<Float>(0.55, 0.38, 0.22), yaw: yawOfVel, into: &vertices)
+                       color: SIMD3<Float>(0.55, 0.38, 0.22), yaw: yawOfVel, pitch: pitchOfVel, into: &vertices)
             addPartBox(center: p.pos + dir * (1.35 * s), size: SIMD3<Float>(0.22 * s, 0.22 * s, 0.5 * s),
-                       color: SIMD3<Float>(0.80, 0.83, 0.88), yaw: yawOfVel, into: &vertices)
+                       color: SIMD3<Float>(0.80, 0.83, 0.88), yaw: yawOfVel, pitch: pitchOfVel, into: &vertices)
             addPartBox(center: p.pos - dir * (1.15 * s), size: SIMD3<Float>(0.55 * s, 0.08 * s, 0.35 * s),
-                       color: elementColor(p.element), yaw: yawOfVel, into: &vertices)
+                       color: elementColor(p.element), yaw: yawOfVel, pitch: pitchOfVel, into: &vertices)
         } else {
             let col = elementColor(p.element)
             let spin = elapsed * 9 + Float(p.id)
