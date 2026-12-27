@@ -50,4 +50,3 @@ jobs:
           name: FruitSea-ipa
           path: FruitSea.ipa
           retention-days: 30
-
