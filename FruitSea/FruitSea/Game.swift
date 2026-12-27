@@ -15,8 +15,15 @@ struct PlayerStats: Codable {
 
 struct AbilityDef: Codable {
     var name: String = "Моя сила"
-    var element: Int = 0   // 0 fire, 1 ice, 2 lightning, 3 dark
-    var kind: Int = 0      // 0 projectile, 1 anchor-pull, 2 spear-ride
+    var element: Int = 0
+    var size: Float = 1
+    var blocks: [AbilityBlock] = []
+}
+
+struct LegacyAbilityDef: Codable {
+    var name: String = "Сила"
+    var element: Int = 0
+    var kind: Int = 0
     var speed: Float = 24
     var size: Float = 1
     var damage: Float = 25
@@ -27,6 +34,11 @@ struct AbilityDef: Codable {
     var homingStrength: Float? = nil
 }
 
+struct LegacySaveData: Codable {
+    var stats: PlayerStats = PlayerStats()
+    var customs: [LegacyAbilityDef] = []
+    var questStep: Int = 0
+}
 struct SaveData: Codable {
     var stats: PlayerStats = PlayerStats()
     var customs: [AbilityDef] = []
@@ -79,6 +91,33 @@ struct Projectile {
     var split: Bool = false
     var didSplit: Bool = false
     var homingStrength: Float = 1
+}
+
+struct AbilityBlock: Codable {
+    var type: Int = 0
+    var p1: Float = 0
+    var p2: Float = 0
+    var flags: Int = 0
+    var element: Int = -1
+}
+
+struct ProgramInstance {
+    var blocks: [AbilityBlock]
+    var element: Int
+    var size: Float
+    var pc: Int = 0
+    var wait: Float = 0
+    var loopStack: [(Int, Int)] = []
+    var jumps: [Int: Int] = [:]
+}
+
+struct Zone {
+    var pos: SIMD3<Float>
+    var radius: Float
+    var life: Float
+    var dps: Float
+    var element: Int
+    var tick: Float = 0
 }
 
 struct Particle {
@@ -140,6 +179,8 @@ final class Game {
     // World entities
     var enemies: [Enemy] = []
     var projectiles: [Projectile] = []
+    var programs: [ProgramInstance] = []
+    var zones: [Zone] = []
     var particles: [Particle] = []
     var nextProjectileId: Int = 1
     var ridingId: Int? = nil
@@ -218,19 +259,52 @@ final class Game {
     func saveAll() {
         let data = SaveData(stats: stats, customs: customs, questStep: questStep)
         if let encoded = try? JSONEncoder().encode(data) {
-            UserDefaults.standard.set(encoded, forKey: "fruitsea_save_v1")
+            UserDefaults.standard.set(encoded, forKey: "fruitsea_save_v2")
         }
     }
 
     func loadAll() {
-        if let data = UserDefaults.standard.data(forKey: "fruitsea_save_v1"),
+        if let data = UserDefaults.standard.data(forKey: "fruitsea_save_v2"),
            let decoded = try? JSONDecoder().decode(SaveData.self, from: data) {
             stats = decoded.stats
             customs = decoded.customs
             questStep = decoded.questStep
+            return
+        }
+        if let data = UserDefaults.standard.data(forKey: "fruitsea_save_v1"),
+           let legacy = try? JSONDecoder().decode(LegacySaveData.self, from: data) {
+            stats = legacy.stats
+            questStep = legacy.questStep
+            customs = legacy.customs.map { convertLegacy($0) }
+            saveAll()
         }
     }
 
+    func convertLegacy(_ l: LegacyAbilityDef) -> AbilityDef {
+        var def = AbilityDef()
+        def.name = l.name
+        def.element = l.element
+        def.size = l.size
+        switch l.kind {
+        case 1:
+            def.blocks = [AbilityBlock(type: 1, p1: l.speed, p2: l.damage)]
+        case 2:
+            def.blocks = [AbilityBlock(type: 2, p1: l.speed, p2: l.damage)]
+        case 3:
+            def.blocks = [AbilityBlock(type: 3, p1: Float(max(1, l.count * 2)), p2: l.damage)]
+        case 4:
+            def.blocks = [AbilityBlock(type: 4, p1: l.speed, p2: l.damage)]
+        case 5:
+            def.blocks = [AbilityBlock(type: 5, p1: l.damage, p2: 0)]
+        default:
+            var flags = 0
+            if l.homing { flags |= 1 }
+            if l.split ?? false { flags |= 2 }
+            flags |= (min(3, l.pierce ?? 0) << 2)
+            def.blocks = [AbilityBlock(type: 0, p1: l.speed, p2: l.damage, flags: flags)]
+        }
+        return def
+    }
     func resetAll() {
         stats = PlayerStats()
         customs = []
@@ -509,47 +583,49 @@ final class Game {
     // MARK: Abilities (universal executor)
 
     func castFireball() {
-        castProjectile(element: 0, speed: 24, size: 1, damage: 26, count: 1, homing: false, homingStrength: 1, pierce: 0, split: false)
+        if castCooldown > 0 || ridingId != nil { return }
+        castCooldown = 0.85
+        spawnShot(element: 0, speed: 24, size: 1, damage: 26, pierce: 0, split: false, homingStrength: 0, yawOffset: 0)
+        stats.mastery += 1
     }
 
     func castAnchorDefault() {
-        castAnchor(element: 2, speed: 30, size: 1, damage: 12)
+        if castCooldown > 0 || ridingId != nil { return }
+        castCooldown = 0.9
+        spawnAnchorProj(element: 2, speed: 30, size: 1, damage: 12)
+        stats.mastery += 1
     }
 
     func castSpearDefault() {
-        castSpear(element: 0, speed: 26, size: 1, damage: 30, count: 1)
+        if castCooldown > 0 || ridingId != nil { return }
+        castCooldown = 1.0
+        ridingId = spawnSpearProj(element: 0, speed: 26, size: 1, damage: 30, count: 1)
+        stats.mastery += 2
     }
 
     func castRainDefault() {
-        castRain(element: 2, damage: 20, size: 1, count: 5)
+        if castCooldown > 0 || ridingId != nil { return }
+        castCooldown = 1.0
+        spawnRainDrops(element: 2, damage: 20, size: 1, drops: 10)
+        stats.mastery += 2
     }
 
     func castWaveDefault() {
-        castGroundWave(element: 1, speed: 16, size: 1.2, damage: 24)
+        if castCooldown > 0 || ridingId != nil { return }
+        castCooldown = 1.0
+        spawnWaveProj(element: 1, speed: 16, size: 1.2, damage: 24)
+        stats.mastery += 1
     }
 
     func castBurstDefault() {
-        castBurst(element: 0, damage: 30)
+        if castCooldown > 0 || ridingId != nil { return }
+        castCooldown = 1.2
+        doBurst(element: 0, power: 30)
+        stats.mastery += 2
     }
 
     func castCustom(_ def: AbilityDef) {
-        let pierce = def.pierce ?? 0
-        let split = def.split ?? false
-        let strength = def.homingStrength ?? 1
-        switch def.kind {
-        case 1:
-            castAnchor(element: def.element, speed: def.speed, size: def.size, damage: def.damage)
-        case 2:
-            castSpear(element: def.element, speed: def.speed, size: def.size, damage: def.damage, count: def.count)
-        case 3:
-            castRain(element: def.element, damage: def.damage, size: def.size, count: def.count)
-        case 4:
-            castGroundWave(element: def.element, speed: def.speed, size: def.size, damage: def.damage)
-        case 5:
-            castBurst(element: def.element, damage: def.damage)
-        default:
-            castProjectile(element: def.element, speed: def.speed, size: def.size, damage: def.damage, count: def.count, homing: def.homing, homingStrength: strength, pierce: pierce, split: split)
-        }
+        startProgram(def)
     }
 
     func castOrigin() -> SIMD3<Float> {
@@ -563,44 +639,34 @@ final class Game {
         return SIMD3<Float>(sin(playerYaw) * speed, upBias, cos(playerYaw) * speed)
     }
 
-    func castProjectile(element: Int, speed: Float, size: Float, damage: Float, count: Int, homing: Bool, homingStrength: Float, pierce: Int, split: Bool) {
-        if castCooldown > 0 || ridingId != nil { return }
-        castCooldown = 0.85
-        let n = max(1, count)
+    func spawnShot(element: Int, speed: Float, size: Float, damage: Float, pierce: Int, split: Bool, homingStrength: Float, yawOffset: Float) {
         let origin = castOrigin()
-        let baseVel = castVelocity(speed: speed, origin: origin, upBias: 1.2)
-        for k in 0..<n {
-            let off = (Float(k) - Float(n - 1) * 0.5) * 0.13
-            let vel = rotated(baseVel, yaw: off, pitch: 0, roll: 0)
-            projectiles.append(Projectile(
-                id: nextProjectileId, kind: 0, element: element,
-                pos: origin, vel: vel, life: 2.2, damage: damage, size: size, homing: homing,
-                pierce: pierce, split: split, homingStrength: homingStrength
-            ))
-            nextProjectileId += 1
+        var vel = castVelocity(speed: speed, origin: origin, upBias: 1.2)
+        if yawOffset != 0 {
+            vel = rotated(vel, yaw: yawOffset, pitch: 0, roll: 0)
         }
-        stats.mastery += 1
-    }
-
-    func castAnchor(element: Int, speed: Float, size: Float, damage: Float) {
-        if castCooldown > 0 || ridingId != nil { return }
-        castCooldown = 0.9
-        let origin = castOrigin()
-        let vel = castVelocity(speed: speed, origin: origin, upBias: 0.6)
         projectiles.append(Projectile(
-            id: nextProjectileId, kind: 1, element: element,
-            pos: origin, vel: vel, life: 26 / speed, damage: damage, size: size, homing: false
+            id: nextProjectileId, kind: 0, element: element,
+            pos: origin, vel: vel, life: 2.2, damage: damage, size: size,
+            homing: homingStrength > 0.02, pierce: pierce, split: split, homingStrength: homingStrength
         ))
         nextProjectileId += 1
-        stats.mastery += 1
     }
 
-    func castSpear(element: Int, speed: Float, size: Float, damage: Float, count: Int) {
-        if castCooldown > 0 || ridingId != nil { return }
-        castCooldown = 1.0
+    func spawnAnchorProj(element: Int, speed: Float, size: Float, damage: Float) {
+        let originB = castOrigin()
+        let vel = castVelocity(speed: speed, origin: originB, upBias: 0.6)
+        projectiles.append(Projectile(
+            id: nextProjectileId, kind: 1, element: element,
+            pos: originB, vel: vel, life: 26 / speed, damage: damage, size: size, homing: false
+        ))
+        nextProjectileId += 1
+    }
+
+    func spawnSpearProj(element: Int, speed: Float, size: Float, damage: Float, count: Int) -> Int {
         let n = max(1, count)
-        let origin = castOrigin() + SIMD3<Float>(0, 0.1, 0)
-        let baseVel = castVelocity(speed: speed, origin: origin, upBias: 2.0)
+        let originB = castOrigin() + SIMD3<Float>(0, 0.1, 0)
+        let baseVel = castVelocity(speed: speed, origin: originB, upBias: 2.0)
         var middleId = -1
         for k in 0..<n {
             let off = (Float(k) - Float(n - 1) * 0.5) * 0.16
@@ -610,16 +676,13 @@ final class Game {
             if k == n / 2 { middleId = pid }
             projectiles.append(Projectile(
                 id: pid, kind: 2, element: element,
-                pos: origin, vel: vel, life: 3.2, damage: damage, size: size, homing: false
+                pos: originB, vel: vel, life: 3.2, damage: damage, size: size, homing: false
             ))
         }
-        ridingId = middleId
-        stats.mastery += 2
+        return middleId
     }
 
-    func castRain(element: Int, damage: Float, size: Float, count: Int) {
-        if castCooldown > 0 || ridingId != nil { return }
-        castCooldown = 1.0
+    func spawnRainDrops(element: Int, damage: Float, size: Float, drops: Int) {
         let center: SIMD3<Float>
         if aimMode, let aim = aimPoint {
             center = aim
@@ -629,7 +692,7 @@ final class Game {
             let gz = playerZ + f.z * 16
             center = SIMD3<Float>(gx, MeshBuilder.heightAt(x: gx, z: gz), gz)
         }
-        let n = max(1, count) * 2
+        let n = max(1, drops)
         for k in 0..<n {
             let ang = Float(k) * 2.39996
             let rad = Float(k % 5) * 0.9
@@ -643,12 +706,9 @@ final class Game {
             ))
             nextProjectileId += 1
         }
-        stats.mastery += 2
     }
 
-    func castGroundWave(element: Int, speed: Float, size: Float, damage: Float) {
-        if castCooldown > 0 || ridingId != nil { return }
-        castCooldown = 1.0
+    func spawnWaveProj(element: Int, speed: Float, size: Float, damage: Float) {
         let origin0 = castOrigin()
         let yaw: Float
         if aimMode, let aim = aimPoint {
@@ -664,18 +724,14 @@ final class Game {
             pos: origin, vel: vel, life: 1.6, damage: damage, size: size, homing: false
         ))
         nextProjectileId += 1
-        stats.mastery += 1
     }
 
-    func castBurst(element: Int, damage: Float) {
-        if castCooldown > 0 || ridingId != nil { return }
-        castCooldown = 1.2
+    func doBurst(element: Int, power: Float) {
         let f = forwardDir(playerYaw)
         dashVelX = f.x * 30
         dashVelZ = f.z * 30
-        hp = min(maxPlayerHp(), hp + damage * 0.6)
+        hp = min(maxPlayerHp(), hp + power * 0.6)
         burst(at: playerPosition() + SIMD3<Float>(0, 1, 0), color: elementColor(element), count: 26, speed: 6, life: 0.7, size: 0.2)
-        stats.mastery += 2
     }
 
     func activateAnchor(at point: SIMD3<Float>, color: SIMD3<Float>) {
@@ -745,6 +801,243 @@ final class Game {
         return best
     }
 
+    // MARK: Ability programs (block interpreter)
+
+    func startProgram(_ def: AbilityDef) {
+        if castCooldown > 0 || ridingId != nil { return }
+        castCooldown = 0.9
+        var inst = ProgramInstance(blocks: def.blocks, element: def.element, size: def.size)
+        inst.jumps = computeJumps(def.blocks)
+        programs.append(inst)
+        stats.mastery += 2
+    }
+
+    func computeJumps(_ blocks: [AbilityBlock]) -> [Int: Int] {
+        var jumps: [Int: Int] = [:]
+        var stack: [Int] = []
+        for i in blocks.indices {
+            let t = blocks[i].type
+            if t == 7 || t == 9 {
+                stack.append(i)
+            } else if t == 8 || t == 10 {
+                if let openPc = stack.popLast() {
+                    jumps[openPc] = i
+                    jumps[i] = openPc
+                }
+            }
+        }
+        return jumps
+    }
+
+    func explodeAt(_ center: SIMD3<Float>, radius: Float, damage: Float, element: Int) {
+        for i in enemies.indices {
+            if enemies[i].deadTimer >= 0 { continue }
+            let dx = enemies[i].x - center.x
+            let dz = enemies[i].z - center.z
+            let dist = sqrt(dx * dx + dz * dz)
+            if dist < radius + enemies[i].scale {
+                let kx = dx / max(dist, 0.001) * 9
+                let kz = dz / max(dist, 0.001) * 9
+                damageEnemy(i, damage: damage, knockX: kx, knockZ: kz, element: element)
+            }
+        }
+        burst(at: center + SIMD3<Float>(0, 1, 0), color: elementColor(element), count: 24, speed: 7, life: 0.7, size: 0.22)
+    }
+
+    func pullEnemies(radius: Float, distance: Float) {
+        for i in enemies.indices {
+            if enemies[i].deadTimer >= 0 { continue }
+            let dx = playerX - enemies[i].x
+            let dz = playerZ - enemies[i].z
+            let dist = sqrt(dx * dx + dz * dz)
+            if dist < radius && dist > 1.4 {
+                let stepLen = min(distance, dist - 1.2)
+                enemies[i].x += dx / dist * stepLen
+                enemies[i].z += dz / dist * stepLen
+            }
+        }
+    }
+
+    func pushEnemies(radius: Float, power: Float) {
+        for i in enemies.indices {
+            if enemies[i].deadTimer >= 0 { continue }
+            let dx = enemies[i].x - playerX
+            let dz = enemies[i].z - playerZ
+            let dist = sqrt(dx * dx + dz * dz)
+            if dist < radius {
+                enemies[i].knockX += dx / max(dist, 0.001) * power * 2
+                enemies[i].knockZ += dz / max(dist, 0.001) * power * 2
+            }
+        }
+    }
+
+    func updatePrograms(dt: Float) {
+        var idx = programs.count - 1
+        while idx >= 0 {
+            var inst = programs[idx]
+            inst.wait -= dt
+            var steps = 0
+            while inst.wait <= 0 && inst.pc < inst.blocks.count && steps < 300 {
+                steps += 1
+                let b = inst.blocks[inst.pc]
+                let el = b.element >= 0 ? b.element : inst.element
+                switch b.type {
+                case 0:
+                    let pierce = (b.flags >> 2) & 3
+                    let split = (b.flags & 2) != 0
+                    let strength: Float = (b.flags & 1) != 0 ? 1 : 0
+                    spawnShot(element: el, speed: max(4, b.p1), size: inst.size, damage: b.p2, pierce: pierce, split: split, homingStrength: strength, yawOffset: 0)
+                    inst.pc += 1
+                case 1:
+                    spawnAnchorProj(element: el, speed: max(8, b.p1), size: inst.size, damage: b.p2)
+                    inst.pc += 1
+                case 2:
+                    ridingId = spawnSpearProj(element: el, speed: max(10, b.p1), size: inst.size, damage: b.p2, count: 1)
+                    inst.pc += 1
+                case 3:
+                    spawnRainDrops(element: el, damage: b.p2, size: inst.size, drops: max(1, Int(b.p1)))
+                    inst.pc += 1
+                case 4:
+                    spawnWaveProj(element: el, speed: max(6, b.p1), size: inst.size, damage: b.p2)
+                    inst.pc += 1
+                case 5:
+                    doBurst(element: el, power: b.p1)
+                    inst.pc += 1
+                case 6:
+                    inst.wait = max(0.05, b.p1)
+                    inst.pc += 1
+                case 7:
+                    inst.loopStack.append((inst.pc + 1, max(1, Int(b.p1))))
+                    inst.pc += 1
+                case 8:
+                    if var top = inst.loopStack.last {
+                        top.1 -= 1
+                        if top.1 > 0 {
+                            inst.loopStack[inst.loopStack.count - 1] = top
+                            inst.pc = top.0
+                        } else {
+                            inst.loopStack.removeLast()
+                            inst.pc += 1
+                        }
+                    } else {
+                        inst.pc += 1
+                    }
+                case 9:
+                    let center = aimPoint ?? (playerPosition() + forwardDir(playerYaw) * 8)
+                    var found = false
+                    for e in enemies where e.deadTimer < 0 {
+                        let dx = e.x - center.x
+                        let dz = e.z - center.z
+                        if sqrt(dx * dx + dz * dz) <= b.p1 {
+                            found = true
+                            break
+                        }
+                    }
+                    if found {
+                        inst.pc += 1
+                    } else if let endifPc = inst.jumps[inst.pc] {
+                        inst.pc = endifPc + 1
+                    } else {
+                        inst.pc += 1
+                    }
+                case 10:
+                    inst.pc += 1
+                case 11:
+                    let center = aimPoint ?? (playerPosition() + forwardDir(playerYaw) * 10)
+                    explodeAt(center, radius: max(1, b.p1), damage: b.p2, element: el)
+                    inst.pc += 1
+                case 12:
+                    pullEnemies(radius: b.p1, distance: b.p2)
+                    inst.pc += 1
+                case 13:
+                    pushEnemies(radius: b.p1, power: b.p2)
+                    inst.pc += 1
+                case 14:
+                    hp = min(maxPlayerHp(), hp + b.p1)
+                    burst(at: playerPosition() + SIMD3<Float>(0, 1.2, 0), color: SIMD3<Float>(0.5, 1, 0.6), count: 10, speed: 3)
+                    inst.pc += 1
+                case 15:
+                    let f = forwardDir(playerYaw)
+                    dashVelX = f.x * b.p1 * 2
+                    dashVelZ = f.z * b.p1 * 2
+                    burst(at: playerPosition() + SIMD3<Float>(0, 0.8, 0), color: elementColor(el), count: 8, speed: 3)
+                    inst.pc += 1
+                case 16:
+                    let center = aimPoint ?? (playerPosition() + forwardDir(playerYaw) * 6)
+                    zones.append(Zone(
+                        pos: SIMD3<Float>(center.x, MeshBuilder.heightAt(x: center.x, z: center.z), center.z),
+                        radius: max(1, b.p1), life: 4, dps: b.p2, element: el
+                    ))
+                    inst.pc += 1
+                case 17:
+                    if let aim = aimPoint {
+                        playerX = aim.x
+                        playerZ = aim.z
+                        jumpOffset = 0
+                        vy = 0
+                        burst(at: playerPosition() + SIMD3<Float>(0, 1, 0), color: elementColor(el), count: 16, speed: 4)
+                    }
+                    inst.pc += 1
+                case 18:
+                    vy = max(7, b.p1)
+                    if jumpOffset <= 0 { jumpOffset = 0.05 }
+                    inst.pc += 1
+                default:
+                    inst.pc += 1
+                }
+            }
+            if inst.pc >= inst.blocks.count {
+                programs.remove(at: idx)
+            } else {
+                programs[idx] = inst
+            }
+            idx -= 1
+        }
+    }
+
+    func updateZones(dt: Float) {
+        var i = zones.count - 1
+        while i >= 0 {
+            zones[i].life -= dt
+            zones[i].tick += dt
+            if zones[i].tick >= 0.25 {
+                let tickDamage = zones[i].dps * zones[i].tick
+                let zr = zones[i].radius
+                let zpos = zones[i].pos
+                let zel = zones[i].element
+                zones[i].tick = 0
+                for ei in enemies.indices where enemies[ei].deadTimer < 0 {
+                    let dx = enemies[ei].x - zpos.x
+                    let dz = enemies[ei].z - zpos.z
+                    if sqrt(dx * dx + dz * dz) < zr + enemies[ei].scale {
+                        damageEnemy(ei, damage: tickDamage, knockX: 0, knockZ: 0, element: zel)
+                    }
+                }
+            }
+            if zones[i].life <= 0 {
+                zones.remove(at: i)
+            }
+            i -= 1
+        }
+    }
+
+    func buildZones(into vertices: inout [Vertex]) {
+        for zone in zones {
+            let col = elementColor(zone.element)
+            let dim = SIMD3<Float>(col.x * 0.55, col.y * 0.55, col.z * 0.55)
+            addPartBox(center: SIMD3<Float>(zone.pos.x, zone.pos.y + 0.25, zone.pos.z),
+                       size: SIMD3<Float>(zone.radius * 1.6, 0.3, zone.radius * 1.6),
+                       color: dim, yaw: elapsed * 0.7, into: &vertices)
+            for i in 0..<10 {
+                let a = elapsed * 2 + Float(i) * 0.628
+                let px = zone.pos.x + cos(a) * zone.radius
+                let pz = zone.pos.z + sin(a) * zone.radius
+                addPartBox(center: SIMD3<Float>(px, zone.pos.y + 0.7, pz),
+                           size: SIMD3<Float>(0.3, 0.6, 0.3), color: col, yaw: a, into: &vertices)
+            }
+        }
+    }
+
     // MARK: Aim mode
 
     func toggleAimMode() {
@@ -753,42 +1046,26 @@ final class Game {
     }
 
     func computeAimPoint(dt: Float) {
-        if !aimMode {
-            aimPoint = nil
-            return
-        }
+        // The aim point is simply where the screen-center crosshair ray hits the
+        // terrain (or max range). No target seeking: player aims freely by camera.
         let eye = cameraEye()
-        let camFwd = vecNormalized(cameraTarget() - eye)
-        var bestIndex = -1
-        var bestScore = Float.greatestFiniteMagnitude
-        for i in enemies.indices where enemies[i].deadTimer < 0 {
-            let c = enemyCenter(i)
-            let toE = c - eye
-            let distE = vecLength(toE)
-            if distE > 55 { continue }
-            let dot = min(1, max(-1, vecDot(vecNormalized(toE), camFwd)))
-            let ang = acos(dot)
-            if ang < 0.6 {
-                let score = ang * 10 + distE * 0.05
-                if score < bestScore {
-                    bestScore = score
-                    bestIndex = i
-                }
+        let dir = vecNormalized(cameraTarget() - eye)
+        var point = eye + dir * 60
+        var d: Float = 1
+        while d < 60 {
+            let p = eye + dir * d
+            if p.y <= MeshBuilder.heightAt(x: p.x, z: p.z) + 0.3 {
+                point = p
+                break
             }
+            d += 1
         }
-        if bestIndex >= 0 {
-            let e = enemies[bestIndex]
-            aimPoint = enemyCenter(bestIndex)
-            let desiredYaw = atan2(e.x - playerX, e.z - playerZ) + Float.pi
-            camYaw = turnToward(camYaw, desiredYaw, dt * 5)
-        } else {
-            let head = playerPosition() + SIMD3<Float>(0, 1.5, 0)
-            let dir = vecNormalized(SIMD3<Float>(camFwd.x, 0, camFwd.z))
-            let p = head + dir * 30
-            aimPoint = SIMD3<Float>(p.x, MeshBuilder.heightAt(x: p.x, z: p.z) + 0.8, p.z)
+        aimPoint = point
+        if aimMode {
+            let desiredYaw = atan2(point.x - playerX, point.z - playerZ)
+            playerYaw = turnToward(playerYaw, desiredYaw, dt * 10)
         }
     }
-
     // MARK: Update
 
     func update(dt: Float, input: InputState) {
@@ -871,6 +1148,8 @@ final class Game {
         }
 
         updateEnemies(dt: dt)
+        updatePrograms(dt: dt)
+        updateZones(dt: dt)
         updateProjectiles(dt: dt, input: input)
         updateParticles(dt: dt)
         updatePortals()
@@ -1130,6 +1409,7 @@ final class Game {
             let s = max(0.03, p.size * (p.life / max(p.maxLife, 0.001)))
             addPartBox(center: p.pos, size: SIMD3<Float>(s, s, s), color: p.color, yaw: p.life * 7, into: &vertices)
         }
+        buildZones(into: &vertices)
         buildPortals(into: &vertices)
     }
 

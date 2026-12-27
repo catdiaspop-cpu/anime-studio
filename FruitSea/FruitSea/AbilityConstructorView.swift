@@ -1,33 +1,63 @@
 import UIKit
 
-/// Универсальный конструктор способностей: блоки (элемент + тип + носитель)
-/// собираются в AbilityDef, движок исполняет его по событиям.
+/// Универсальный конструктор способностей: способность = программа из блоков
+/// с логикой (циклы, условия, паузы). Блоков можно добавлять сколько угодно,
+/// переставлять и удалять. Движок исполняет программу по шагам сверху вниз.
 final class AbilityConstructorView: UIView {
     var onSaved: (() -> Void)?
 
     private let game: Game
     private let card = UIView()
     private let scroll = UIScrollView()
+    private let content = UIView()
+    private let bottomBar = UIView()
     private let nameField = UITextField()
     private let elementSeg = UISegmentedControl(items: ["🔥 Огонь", "❄️ Лёд", "⚡ Молния", "🌑 Тьма"])
-    private let kindSeg = UISegmentedControl(items: ["Снаряд", "⚓Якорь", "🚀Копьё", "🌧️Дождь", "🌊Волна", "💥Рывок"])
-    private let hintLabel = UILabel()
-    private let costLabel = UILabel()
-    private var saveButton: UIButton!
-
-    private var damageSlider: UISlider!
-    private var damageValue: UILabel!
-    private var speedSlider: UISlider!
-    private var speedValue: UILabel!
     private var sizeSlider: UISlider!
     private var sizeValue: UILabel!
-    private var countSlider: UISlider!
-    private var countValue: UILabel!
-    private var pierceSlider: UISlider!
-    private var pierceValue: UILabel!
-    private var homingSlider: UISlider!
-    private var homingValue: UILabel!
-    private var splitSwitch: UISwitch!
+    private let blocksStack = UIView()
+    private let costLabel = UILabel()
+    private var testButton: UIButton!
+    private var saveButton: UIButton!
+
+    private var draftBlocks: [AbilityBlock] = []
+    private var stackTopY: CGFloat = 0
+
+    private struct BlockMeta {
+        var name: String
+        var p1Title: String
+        var p1Min: Float
+        var p1Max: Float
+        var p1Def: Float
+        var p2Title: String
+        var p2Min: Float
+        var p2Max: Float
+        var p2Def: Float
+        var needsP1: Bool
+        var needsP2: Bool
+    }
+
+    private let metas: [BlockMeta] = [
+        BlockMeta(name: "🔫 Снаряд", p1Title: "Скорость", p1Min: 6, p1Max: 60, p1Def: 26, p2Title: "Урон", p2Min: 1, p2Max: 120, p2Def: 26, needsP1: true, needsP2: true),
+        BlockMeta(name: "⚓ Якорь", p1Title: "Скорость", p1Min: 10, p1Max: 60, p1Def: 30, p2Title: "Урон", p2Min: 0, p2Max: 80, p2Def: 12, needsP1: true, needsP2: true),
+        BlockMeta(name: "🚀 Копьё", p1Title: "Скорость", p1Min: 10, p1Max: 50, p1Def: 26, p2Title: "Урон", p2Min: 0, p2Max: 120, p2Def: 30, needsP1: true, needsP2: true),
+        BlockMeta(name: "🌧️ Дождь", p1Title: "Капель", p1Min: 1, p1Max: 24, p1Def: 8, p2Title: "Урон", p2Min: 1, p2Max: 80, p2Def: 18, needsP1: true, needsP2: true),
+        BlockMeta(name: "🌊 Волна", p1Title: "Скорость", p1Min: 6, p1Max: 40, p1Def: 16, p2Title: "Урон", p2Min: 1, p2Max: 100, p2Def: 24, needsP1: true, needsP2: true),
+        BlockMeta(name: "💥 Рывок+хил", p1Title: "Сила", p1Min: 5, p1Max: 80, p1Def: 30, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: true, needsP2: false),
+        BlockMeta(name: "⏱ Пауза", p1Title: "Секунды", p1Min: 0.1, p1Max: 5, p1Def: 0.5, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: true, needsP2: false),
+        BlockMeta(name: "🔁 Цикл", p1Title: "Повторов", p1Min: 1, p1Max: 20, p1Def: 3, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: true, needsP2: false),
+        BlockMeta(name: "⏹ Конец цикла", p1Title: "", p1Min: 0, p1Max: 1, p1Def: 0, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: false, needsP2: false),
+        BlockMeta(name: "❓ Если враг рядом", p1Title: "Радиус", p1Min: 1, p1Max: 40, p1Def: 15, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: true, needsP2: false),
+        BlockMeta(name: "⏹ Конец если", p1Title: "", p1Min: 0, p1Max: 1, p1Def: 0, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: false, needsP2: false),
+        BlockMeta(name: "💣 Взрыв в точке", p1Title: "Радиус", p1Min: 1, p1Max: 15, p1Def: 4, p2Title: "Урон", p2Min: 1, p2Max: 150, p2Def: 40, needsP1: true, needsP2: true),
+        BlockMeta(name: "🧲 Притянуть", p1Title: "Радиус", p1Min: 2, p1Max: 30, p1Def: 12, p2Title: "Сила, м", p2Min: 1, p2Max: 20, p2Def: 6, needsP1: true, needsP2: true),
+        BlockMeta(name: "💨 Оттолкнуть", p1Title: "Радиус", p1Min: 2, p1Max: 30, p1Def: 12, p2Title: "Сила", p2Min: 1, p2Max: 20, p2Def: 6, needsP1: true, needsP2: true),
+        BlockMeta(name: "❤️ Лечение", p1Title: "HP", p1Min: 1, p1Max: 100, p1Def: 30, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: true, needsP2: false),
+        BlockMeta(name: "⚡ Рывок", p1Title: "Сила", p1Min: 1, p1Max: 30, p1Def: 12, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: true, needsP2: false),
+        BlockMeta(name: "🌀 Поле урона", p1Title: "Радиус", p1Min: 1, p1Max: 12, p1Def: 4, p2Title: "Урон/сек", p2Min: 1, p2Max: 60, p2Def: 15, needsP1: true, needsP2: true),
+        BlockMeta(name: "🌀 Телепорт", p1Title: "", p1Min: 0, p1Max: 1, p1Def: 0, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: false, needsP2: false),
+        BlockMeta(name: "🦘 Прыжок", p1Title: "Сила", p1Min: 4, p1Max: 30, p1Def: 14, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: true, needsP2: false)
+    ]
 
     init(game: Game) {
         self.game = game
@@ -64,101 +94,21 @@ final class AbilityConstructorView: UIView {
         closeButton.frame = CGRect(x: 296, y: 8, width: 36, height: 36)
         card.addSubview(closeButton)
 
-        scroll.frame = CGRect(x: 0, y: 48, width: 340, height: 540)
-        card.addSubview(scroll)
-        let content = UIView()
-        scroll.addSubview(content)
-
-        var y: CGFloat = 8
-        nameField.placeholder = "Название силы"
-        nameField.text = "Моя сила"
-        nameField.textColor = .white
-        nameField.backgroundColor = UIColor(white: 1, alpha: 0.12)
-        nameField.layer.cornerRadius = 8
-        nameField.font = UIFont.systemFont(ofSize: 16)
-        nameField.frame = CGRect(x: 16, y: y, width: 308, height: 40)
-        content.addSubview(nameField)
-        y += 52
-
-        addLabel("Элемент", y: &y, in: content)
-        elementSeg.selectedSegmentIndex = 0
-        elementSeg.apportionsSegmentWidthsByContent = true
-        elementSeg.frame = CGRect(x: 16, y: y, width: 308, height: 34)
-        elementSeg.addAction(UIAction { [weak self] _ in self?.updateCost() }, for: .valueChanged)
-        content.addSubview(elementSeg)
-        y += 46
-
-        addLabel("Тип способности", y: &y, in: content)
-        kindSeg.selectedSegmentIndex = 0
-        kindSeg.apportionsSegmentWidthsByContent = true
-        kindSeg.frame = CGRect(x: 16, y: y, width: 308, height: 34)
-        kindSeg.addAction(UIAction { [weak self] _ in
-            self?.updateHint()
-            self?.updateCost()
-        }, for: .valueChanged)
-        content.addSubview(kindSeg)
-        y += 42
-
-        hintLabel.textColor = UIColor(white: 1, alpha: 0.65)
-        hintLabel.font = UIFont.systemFont(ofSize: 13)
-        hintLabel.numberOfLines = 2
-        hintLabel.frame = CGRect(x: 16, y: y, width: 308, height: 36)
-        content.addSubview(hintLabel)
-        y += 44
-
-        (damageSlider, damageValue) = addSliderRow(
-            title: "Урон", minV: 5, maxV: 80, value: 25, y: &y, in: content,
-            format: { "\(Int($0))" }
-        )
-        (speedSlider, speedValue) = addSliderRow(
-            title: "Скорость", minV: 12, maxV: 40, value: 24, y: &y, in: content,
-            format: { "\(Int($0))" }
-        )
-        (sizeSlider, sizeValue) = addSliderRow(
-            title: "Размер", minV: 0.6, maxV: 2.2, value: 1, y: &y, in: content,
-            format: { String(format: "%.1f", $0) }
-        )
-        (countSlider, countValue) = addSliderRow(
-            title: "Количество", minV: 1, maxV: 5, value: 1, y: &y, in: content,
-            format: { "\(Int($0.rounded()))" }
-        )
-
-        (pierceSlider, pierceValue) = addSliderRow(
-            title: "Пробитие (сквозь врагов)", minV: 0, maxV: 3, value: 0, y: &y, in: content,
-            format: { "\(Int($0.rounded()))" }
-        )
-        (homingSlider, homingValue) = addSliderRow(
-            title: "Самонаведение, %", minV: 0, maxV: 100, value: 0, y: &y, in: content,
-            format: { "\(Int($0))%" }
-        )
-        let splitLabel = UILabel()
-        splitLabel.text = "Раскалывается при попадании"
-        splitLabel.textColor = .white
-        splitLabel.font = UIFont.systemFont(ofSize: 14)
-        splitLabel.frame = CGRect(x: 16, y: y + 4, width: 260, height: 24)
-        content.addSubview(splitLabel)
-        splitSwitch = UISwitch()
-        splitSwitch.frame = CGRect(x: 276, y: y, width: 52, height: 32)
-        splitSwitch.addAction(UIAction { [weak self] _ in self?.updateCost() }, for: .valueChanged)
-        content.addSubview(splitSwitch)
-        y += 42
+        bottomBar.backgroundColor = UIColor(white: 1, alpha: 0.06)
+        card.addSubview(bottomBar)
 
         costLabel.font = UIFont.boldSystemFont(ofSize: 14)
-        costLabel.frame = CGRect(x: 16, y: y, width: 308, height: 22)
-        content.addSubview(costLabel)
-        y += 32
+        bottomBar.addSubview(costLabel)
 
-        let testButton = makeButton(title: "🧪 ТЕСТ", color: UIColor(red: 0.85, green: 0.55, blue: 0.15, alpha: 1))
-        testButton.frame = CGRect(x: 16, y: y, width: 150, height: 46)
+        testButton = makeBottomButton(title: "🧪 ТЕСТ", color: UIColor(red: 0.85, green: 0.55, blue: 0.15, alpha: 1))
         testButton.addAction(UIAction { [weak self] _ in
             guard let self = self else { return }
             self.game.castCustom(self.buildDef())
             self.removeFromSuperview()
         }, for: .touchUpInside)
-        content.addSubview(testButton)
+        bottomBar.addSubview(testButton)
 
-        saveButton = makeButton(title: "✨ СОХРАНИТЬ", color: UIColor(red: 0.20, green: 0.65, blue: 0.35, alpha: 1))
-        saveButton.frame = CGRect(x: 174, y: y, width: 150, height: 46)
+        saveButton = makeBottomButton(title: "✨ СОХРАНИТЬ", color: UIColor(red: 0.20, green: 0.65, blue: 0.35, alpha: 1))
         saveButton.addAction(UIAction { [weak self] _ in
             guard let self = self else { return }
             let def = self.buildDef()
@@ -172,13 +122,62 @@ final class AbilityConstructorView: UIView {
             self.onSaved?()
             self.removeFromSuperview()
         }, for: .touchUpInside)
-        content.addSubview(saveButton)
-        y += 60
+        bottomBar.addSubview(saveButton)
 
-        content.frame = CGRect(x: 0, y: 0, width: 340, height: y + 16)
-        scroll.contentSize = CGSize(width: 340, height: y + 16)
+        scroll.frame = CGRect(x: 0, y: 48, width: 340, height: 460)
+        card.addSubview(scroll)
+        content.frame = CGRect(x: 0, y: 0, width: 340, height: 900)
+        scroll.addSubview(content)
 
-        updateHint()
+        var y: CGFloat = 8
+        nameField.placeholder = "Название силы"
+        nameField.text = "Моя сила"
+        nameField.textColor = .white
+        nameField.backgroundColor = UIColor(white: 1, alpha: 0.12)
+        nameField.layer.cornerRadius = 8
+        nameField.font = UIFont.systemFont(ofSize: 16)
+        nameField.frame = CGRect(x: 16, y: y, width: 308, height: 40)
+        content.addSubview(nameField)
+        y += 52
+
+        addSectionLabel("Элемент", y: &y, in: content)
+        elementSeg.selectedSegmentIndex = 0
+        elementSeg.apportionsSegmentWidthsByContent = true
+        elementSeg.frame = CGRect(x: 16, y: y, width: 308, height: 34)
+        content.addSubview(elementSeg)
+        y += 46
+
+        (sizeSlider, sizeValue) = addSliderRow(
+            title: "Размер снарядов", minV: 0.6, maxV: 2.2, value: 1, y: &y, in: content,
+            format: { String(format: "%.1f", $0) },
+            onChange: { [weak self] in self?.updateCost() }
+        )
+
+        addSectionLabel("➕ БЛОКИ — нажми, чтобы добавить в программу", y: &y, in: content)
+        let paletteY = y
+        for (idx, meta) in metas.enumerated() {
+            let btn = makePaletteButton(title: meta.name)
+            let bx: CGFloat = idx % 2 == 0 ? 16 : 176
+            let by = paletteY + CGFloat(idx / 2) * 42
+            btn.frame = CGRect(x: bx, y: by, width: 148, height: 34)
+            btn.addAction(UIAction { [weak self] _ in
+                self?.addBlock(type: idx)
+            }, for: .touchUpInside)
+            content.addSubview(btn)
+        }
+        y = paletteY + CGFloat((metas.count + 1) / 2) * 42 + 6
+
+        addSectionLabel("🧩 ТВОЯ ПРОГРАММА (сверху вниз)", y: &y, in: content)
+        stackTopY = y
+        blocksStack.frame = CGRect(x: 0, y: y, width: 340, height: 10)
+        content.addSubview(blocksStack)
+
+        draftBlocks = [
+            AbilityBlock(type: 0, p1: 26, p2: 26),
+            AbilityBlock(type: 6, p1: 0.4, p2: 0),
+            AbilityBlock(type: 0, p1: 26, p2: 26)
+        ]
+        rebuildList()
         updateCost()
     }
 
@@ -187,15 +186,168 @@ final class AbilityConstructorView: UIView {
         let w = min(CGFloat(340), bounds.width - 24)
         let h = min(CGFloat(600), bounds.height - 32)
         card.frame = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
-        scroll.frame = CGRect(x: 0, y: 48, width: w, height: h - 48)
+        bottomBar.frame = CGRect(x: 0, y: h - 72, width: w, height: 72)
+        scroll.frame = CGRect(x: 0, y: 48, width: w, height: h - 48 - 72)
+        costLabel.frame = CGRect(x: 16, y: 4, width: w - 32, height: 22)
+        testButton.frame = CGRect(x: 16, y: 30, width: w / 2 - 24, height: 36)
+        saveButton.frame = CGRect(x: w / 2 + 8, y: 30, width: w / 2 - 24, height: 36)
     }
 
-    private func addLabel(_ text: String, y: inout CGFloat, in container: UIView) {
+    // MARK: Block list editing
+
+    private func addBlock(type: Int) {
+        let meta = metas[type]
+        draftBlocks.append(AbilityBlock(type: type, p1: meta.p1Def, p2: meta.p2Def))
+        rebuildList()
+        updateCost()
+    }
+
+    private func moveBlock(index: Int, dir: Int) {
+        let target = index + dir
+        guard draftBlocks.indices.contains(index), draftBlocks.indices.contains(target) else { return }
+        draftBlocks.swapAt(index, target)
+        rebuildList()
+    }
+
+    private func deleteBlock(index: Int) {
+        guard draftBlocks.indices.contains(index) else { return }
+        draftBlocks.remove(at: index)
+        rebuildList()
+        updateCost()
+    }
+
+    private func rebuildList() {
+        for sub in blocksStack.subviews {
+            sub.removeFromSuperview()
+        }
+        var y: CGFloat = 0
+        if draftBlocks.isEmpty {
+            let hint = UILabel()
+            hint.text = "Пока пусто — добавляй блоки кнопками выше 👆"
+            hint.textColor = UIColor(white: 1, alpha: 0.55)
+            hint.font = UIFont.systemFont(ofSize: 13)
+            hint.frame = CGRect(x: 16, y: 4, width: 308, height: 20)
+            blocksStack.addSubview(hint)
+            y = 28
+        }
+        for i in draftBlocks.indices {
+            let b = draftBlocks[i]
+            let meta = metas[b.type]
+            var rowH: CGFloat = 36
+            if meta.needsP1 { rowH += 28 }
+            if meta.needsP2 { rowH += 28 }
+            if b.type == 0 { rowH += 30 }
+
+            let row = UIView()
+            row.backgroundColor = UIColor(white: 1, alpha: 0.07)
+            row.layer.cornerRadius = 10
+            row.frame = CGRect(x: 8, y: y, width: 324, height: rowH)
+            blocksStack.addSubview(row)
+
+            let title = UILabel()
+            title.text = "\(i + 1). \(meta.name)"
+            title.textColor = .white
+            title.font = UIFont.boldSystemFont(ofSize: 13)
+            title.frame = CGRect(x: 10, y: 5, width: 200, height: 20)
+            row.addSubview(title)
+
+            let upBtn = makeMiniButton(title: "▲", color: .white)
+            upBtn.frame = CGRect(x: 212, y: 4, width: 28, height: 28)
+            upBtn.addAction(UIAction { [weak self] _ in self?.moveBlock(index: i, dir: -1) }, for: .touchUpInside)
+            row.addSubview(upBtn)
+
+            let downBtn = makeMiniButton(title: "▼", color: .white)
+            downBtn.frame = CGRect(x: 244, y: 4, width: 28, height: 28)
+            downBtn.addAction(UIAction { [weak self] _ in self?.moveBlock(index: i, dir: 1) }, for: .touchUpInside)
+            row.addSubview(downBtn)
+
+            let delBtn = makeMiniButton(title: "✕", color: UIColor.systemRed)
+            delBtn.frame = CGRect(x: 276, y: 4, width: 28, height: 28)
+            delBtn.addAction(UIAction { [weak self] _ in self?.deleteBlock(index: i) }, for: .touchUpInside)
+            row.addSubview(delBtn)
+
+            var paramY: CGFloat = 30
+            if meta.needsP1 {
+                let fmt1: (Float) -> String = meta.p1Max <= 5
+                    ? { String(format: "%.1f", $0) }
+                    : { "\(Int($0.rounded()))" }
+                addParamRow(to: row, y: paramY, title: meta.p1Title,
+                            minV: meta.p1Min, maxV: meta.p1Max, value: b.p1, format: fmt1) { [weak self] val in
+                    self?.draftBlocks[i].p1 = val
+                    self?.updateCost()
+                }
+                paramY += 28
+            }
+            if meta.needsP2 {
+                addParamRow(to: row, y: paramY, title: meta.p2Title,
+                            minV: meta.p2Min, maxV: meta.p2Max, value: b.p2, format: { "\(Int($0.rounded()))" }) { [weak self] val in
+                    self?.draftBlocks[i].p2 = val
+                    self?.updateCost()
+                }
+                paramY += 28
+            }
+            if b.type == 0 {
+                let onColor = UIColor(red: 0.2, green: 0.65, blue: 0.35, alpha: 1)
+                let offColor = UIColor(white: 1, alpha: 0.15)
+                let pierceNow = (b.flags >> 2) & 3
+
+                let pierceBtn = makeFlagButton(
+                    title: pierceNow > 0 ? "Пробитие x\(pierceNow)" : "Пробитие",
+                    on: pierceNow > 0, onColor: onColor, offColor: offColor
+                )
+                pierceBtn.frame = CGRect(x: 10, y: paramY, width: 96, height: 26)
+                pierceBtn.addAction(UIAction { [weak self] _ in
+                    guard let self = self else { return }
+                    let cur = (self.draftBlocks[i].flags >> 2) & 3
+                    let next = (cur + 1) % 4
+                    self.draftBlocks[i].flags = (self.draftBlocks[i].flags & ~(3 << 2)) | (next << 2)
+                    pierceBtn.backgroundColor = next > 0 ? onColor : offColor
+                    pierceBtn.setTitle(next > 0 ? "Пробитие x\(next)" : "Пробитие", for: .normal)
+                    self.updateCost()
+                }, for: .touchUpInside)
+                row.addSubview(pierceBtn)
+
+                let splitOn = (b.flags & 2) != 0
+                let splitBtn = makeFlagButton(title: "Сплит", on: splitOn, onColor: onColor, offColor: offColor)
+                splitBtn.frame = CGRect(x: 112, y: paramY, width: 96, height: 26)
+                splitBtn.addAction(UIAction { [weak self] _ in
+                    guard let self = self else { return }
+                    self.draftBlocks[i].flags ^= 2
+                    let on = (self.draftBlocks[i].flags & 2) != 0
+                    splitBtn.backgroundColor = on ? onColor : offColor
+                    self.updateCost()
+                }, for: .touchUpInside)
+                row.addSubview(splitBtn)
+
+                let homingOn = (b.flags & 1) != 0
+                let homingBtn = makeFlagButton(title: "Хоминг", on: homingOn, onColor: onColor, offColor: offColor)
+                homingBtn.frame = CGRect(x: 214, y: paramY, width: 100, height: 26)
+                homingBtn.addAction(UIAction { [weak self] _ in
+                    guard let self = self else { return }
+                    self.draftBlocks[i].flags ^= 1
+                    let on = (self.draftBlocks[i].flags & 1) != 0
+                    homingBtn.backgroundColor = on ? onColor : offColor
+                    self.updateCost()
+                }, for: .touchUpInside)
+                row.addSubview(homingBtn)
+            }
+
+            y += rowH + 8
+        }
+        blocksStack.frame.size.height = y
+        let totalHeight = stackTopY + y + 16
+        content.frame.size.height = totalHeight
+        scroll.contentSize = CGSize(width: 340, height: totalHeight)
+    }
+
+    // MARK: UI helpers
+
+    private func addSectionLabel(_ text: String, y: inout CGFloat, in container: UIView) {
         let label = UILabel()
         label.text = text
         label.textColor = UIColor(white: 1, alpha: 0.55)
         label.font = UIFont.boldSystemFont(ofSize: 13)
-        label.frame = CGRect(x: 16, y: y, width: 300, height: 20)
+        label.frame = CGRect(x: 16, y: y, width: 308, height: 20)
         container.addSubview(label)
         y += 24
     }
@@ -207,7 +359,8 @@ final class AbilityConstructorView: UIView {
         value: Float,
         y: inout CGFloat,
         in container: UIView,
-        format: @escaping (Float) -> String
+        format: @escaping (Float) -> String,
+        onChange: (() -> Void)? = nil
     ) -> (UISlider, UILabel) {
         let label = UILabel()
         label.text = title
@@ -229,9 +382,9 @@ final class AbilityConstructorView: UIView {
         slider.maximumValue = maxV
         slider.value = value
         slider.frame = CGRect(x: 16, y: y + 22, width: 308, height: 28)
-        slider.addAction(UIAction { [weak self] _ in
+        slider.addAction(UIAction { _ in
             valueLabel.text = format(slider.value)
-            self?.updateCost()
+            onChange?()
         }, for: .valueChanged)
         container.addSubview(slider)
 
@@ -239,7 +392,77 @@ final class AbilityConstructorView: UIView {
         return (slider, valueLabel)
     }
 
-    private func makeButton(title: String, color: UIColor) -> UIButton {
+    private func addParamRow(
+        to row: UIView,
+        y: CGFloat,
+        title: String,
+        minV: Float,
+        maxV: Float,
+        value: Float,
+        format: @escaping (Float) -> String,
+        onChange: @escaping (Float) -> Void
+    ) {
+        let label = UILabel()
+        label.text = title
+        label.textColor = .white
+        label.font = UIFont.systemFont(ofSize: 11)
+        label.frame = CGRect(x: 10, y: y, width: 92, height: 20)
+        row.addSubview(label)
+
+        let slider = UISlider()
+        slider.minimumValue = minV
+        slider.maximumValue = maxV
+        slider.value = min(max(value, minV), maxV)
+        slider.frame = CGRect(x: 104, y: y - 2, width: 150, height: 24)
+        row.addSubview(slider)
+
+        let valueLabel = UILabel()
+        valueLabel.text = format(slider.value)
+        valueLabel.textColor = .white
+        valueLabel.font = UIFont.boldSystemFont(ofSize: 12)
+        valueLabel.textAlignment = .right
+        valueLabel.frame = CGRect(x: 258, y: y, width: 58, height: 20)
+        row.addSubview(valueLabel)
+
+        slider.addAction(UIAction { _ in
+            valueLabel.text = format(slider.value)
+            onChange(slider.value)
+        }, for: .valueChanged)
+    }
+
+    private func makePaletteButton(title: String) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setTitle(title, for: .normal)
+        button.setTitleColor(.white, for: .normal)
+        button.titleLabel?.font = UIFont.boldSystemFont(ofSize: 12.5)
+        button.backgroundColor = UIColor(white: 1, alpha: 0.10)
+        button.layer.cornerRadius = 10
+        button.layer.borderWidth = 1
+        button.layer.borderColor = UIColor.white.withAlphaComponent(0.3).cgColor
+        return button
+    }
+
+    private func makeMiniButton(title: String, color: UIColor) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setTitle(title, for: .normal)
+        button.setTitleColor(color, for: .normal)
+        button.titleLabel?.font = UIFont.boldSystemFont(ofSize: 13)
+        button.backgroundColor = UIColor(white: 1, alpha: 0.12)
+        button.layer.cornerRadius = 8
+        return button
+    }
+
+    private func makeFlagButton(title: String, on: Bool, onColor: UIColor, offColor: UIColor) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setTitle(title, for: .normal)
+        button.setTitleColor(.white, for: .normal)
+        button.titleLabel?.font = UIFont.boldSystemFont(ofSize: 11)
+        button.backgroundColor = on ? onColor : offColor
+        button.layer.cornerRadius = 8
+        return button
+    }
+
+    private func makeBottomButton(title: String, color: UIColor) -> UIButton {
         let button = UIButton(type: .system)
         button.setTitle(title, for: .normal)
         button.setTitleColor(.white, for: .normal)
@@ -249,59 +472,67 @@ final class AbilityConstructorView: UIView {
         return button
     }
 
-    private func updateHint() {
-        switch kindSeg.selectedSegmentIndex {
+    // MARK: Cost & build
+
+    private func blockCost(_ b: AbilityBlock) -> Int {
+        switch b.type {
+        case 0:
+            return 8 + Int(b.p2 * 0.6) + ((b.flags >> 2) & 3) * 6 + ((b.flags & 2) != 0 ? 12 : 0) + ((b.flags & 1) != 0 ? 10 : 0)
         case 1:
-            hintLabel.text = "⚓ Якорь: летит вперёд и тянет тебя к точке попадания. Заберись на крышу или притянись к врагу!"
+            return 14 + Int(b.p2 * 0.4)
         case 2:
-            hintLabel.text = "🚀 Копьё: садишься верхом и рулишь стиком. В конце — взрыв! Стиком влево-вправо — повороты."
+            return 24 + Int(b.p2 * 0.5)
         case 3:
-            hintLabel.text = "🌧️ Дождь: снаряды падают с неба на точку прицела. Количество удваивается!"
+            return 12 + Int(b.p1) + Int(b.p2 * 0.4)
         case 4:
-            hintLabel.text = "🌊 Волна: идёт по земле и сшибает всех на пути. Через воду не проходит — держит землю."
+            return 12 + Int(b.p2 * 0.5)
         case 5:
-            hintLabel.text = "💥 Рывок: резкий бросок вперёд + лечение на половину урона. Урон слайдером = сила лечения."
+            return 10 + Int(b.p1 * 0.5)
+        case 6:
+            return 2 + Int(b.p1 * 4)
+        case 7:
+            return 6
+        case 9:
+            return 8
+        case 11:
+            return 14 + Int(b.p1) + Int(b.p2 * 0.5)
+        case 12, 13:
+            return 10 + Int(b.p1 * 0.3) + Int(b.p2 * 0.4)
+        case 14:
+            return 6 + Int(b.p1 * 0.6)
+        case 15:
+            return 8 + Int(b.p1 * 0.4)
+        case 16:
+            return 18 + Int(b.p1) + Int(b.p2 * 0.3)
+        case 17:
+            return 20
+        case 18:
+            return 4
         default:
-            hintLabel.text = "Снаряд: летит прямо или веером. Пробитие — сквозь нескольких врагов, раскалывание — делится при ударе."
+            return 0
         }
     }
+
+    private func updateCost() {
+        guard let sizeSlider = sizeSlider else { return }
+        var cost = Int(sizeSlider.value * 10)
+        for b in draftBlocks {
+            cost += blockCost(b)
+        }
+        costLabel.text = "Цена программы: \(cost) / 300" + (cost > 300 ? "  ⚠️ Слишком мощно!" : "")
+        costLabel.textColor = cost <= 300 ? UIColor.systemGreen : UIColor.systemRed
+        saveButton?.isEnabled = cost <= 300
+        saveButton?.alpha = cost <= 300 ? 1 : 0.4
+    }
+
     func buildDef() -> AbilityDef {
         var def = AbilityDef()
         let rawName = nameField.text ?? ""
         let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
         def.name = trimmed.isEmpty ? "Моя сила" : trimmed
         def.element = max(0, elementSeg.selectedSegmentIndex)
-        def.kind = max(0, kindSeg.selectedSegmentIndex)
-        def.damage = damageSlider.value
-        def.speed = speedSlider.value
         def.size = sizeSlider.value
-        def.count = Int(countSlider.value.rounded())
-        def.homing = homingSlider.value > 5
-        def.homingStrength = homingSlider.value / 100
-        def.pierce = Int(pierceSlider.value.rounded())
-        def.split = splitSwitch.isOn
+        def.blocks = draftBlocks
         return def
-    }
-
-    private func updateCost() {
-        guard let damageSlider = damageSlider, let countSlider = countSlider,
-              let sizeSlider = sizeSlider, let homingSlider = homingSlider,
-              let pierceSlider = pierceSlider, let splitSwitch = splitSwitch else { return }
-        let damage = Int(damageSlider.value)
-        let count = Int(countSlider.value.rounded())
-        let size = Int(sizeSlider.value * 10)
-        let pierce = Int(pierceSlider.value.rounded())
-        let kind = max(0, kindSeg.selectedSegmentIndex)
-        var cost = damage + count * 8 + size + pierce * 12 + Int(homingSlider.value / 100 * 20)
-        if splitSwitch.isOn { cost += 15 }
-        if kind == 2 { cost += 20 }
-        if kind == 1 { cost += 10 }
-        if kind == 3 { cost += 15 }
-        if kind == 4 { cost += 10 }
-        if kind == 5 { cost += 5 }
-        costLabel.text = "Цена силы: \(cost) / 120" + (cost > 120 ? "  ⚠️ Слишком мощно!" : "")
-        costLabel.textColor = cost <= 120 ? UIColor.systemGreen : UIColor.systemRed
-        saveButton?.isEnabled = cost <= 120
-        saveButton?.alpha = cost <= 120 ? 1 : 0.4
     }
 }
