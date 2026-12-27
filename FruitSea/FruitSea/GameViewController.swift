@@ -47,7 +47,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.multipleTouchEnabled = true
+        view.isMultipleTouchEnabled = true
         guard let device = MTLCreateSystemDefaultDevice() else {
             view.backgroundColor = .black
             return
@@ -57,7 +57,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         metalView.autoresizingMask = UIView.AutoresizingMask([.flexibleWidth, .flexibleHeight])
         metalView.clearColor = MTLClearColor(red: 0.55, green: 0.75, blue: 0.95, alpha: 1.0)
         metalView.preferredFramesPerSecond = 60
-        metalView.multipleTouchEnabled = true
+        metalView.isMultipleTouchEnabled = true
 
         let renderer = Renderer(device: device)
         metalView.delegate = renderer
