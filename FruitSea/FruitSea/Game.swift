@@ -20,6 +20,13 @@ struct AbilityDef: Codable {
     var blocks: [AbilityBlock] = []
 }
 
+/// Блок пользователя: готовая программа-фрагмент, которую можно вставлять в
+/// любую способность из конструктора (макрос на таймлайне).
+struct CustomBlockDef: Codable {
+    var name: String = "Мой блок"
+    var blocks: [AbilityBlock] = []
+}
+
 struct LegacyAbilityDef: Codable {
     var name: String = "Сила"
     var element: Int = 0
@@ -128,6 +135,7 @@ struct Particle {
     var maxLife: Float
     var size: Float
     var color: SIMD3<Float>
+    var grav: Float = 1
 }
 
 func turnToward(_ current: Float, _ target: Float, _ maxStep: Float) -> Float {
@@ -145,6 +153,7 @@ final class Game {
     // Persisted
     var stats = PlayerStats()
     var customs: [AbilityDef] = []
+    var customBlocks: [CustomBlockDef] = []
     var questStep: Int = 0
     var questKillCount: Int = 0
     var bossQuestDone: Bool = false
@@ -189,6 +198,7 @@ final class Game {
     var portalCooldown: Float = 0
     var aimMode: Bool = false
     var aimPoint: SIMD3<Float>? = nil
+    var aimBlend: Float = 0
     let portalAX: Float = 27
     let portalAZ: Float = 11
     let portalBX: Float = 121
@@ -212,16 +222,25 @@ final class Game {
     }
 
     func cameraTarget() -> SIMD3<Float> {
-        playerPosition() + SIMD3<Float>(0, 1.7, 0)
+        var target = playerPosition() + SIMD3<Float>(0, 1.7, 0)
+        if aimBlend > 0.001 {
+            // Over-the-shoulder framing in aim mode: shift the look target to
+            // the right and up so the centre dot sits beside the hero's head.
+            let right = SIMD3<Float>(cos(camYaw), 0, -sin(camYaw))
+            target += right * (1.25 * aimBlend)
+            target.y += 0.35 * aimBlend
+        }
+        return target
     }
 
     func cameraEye() -> SIMD3<Float> {
         let target = cameraTarget()
         let cp = cos(camPitch)
+        let dist = camDistance - 1.6 * aimBlend
         var eye = target + SIMD3<Float>(
-            camDistance * cp * sin(camYaw),
-            camDistance * sin(camPitch),
-            camDistance * cp * cos(camYaw)
+            dist * cp * sin(camYaw),
+            dist * sin(camPitch),
+            dist * cp * cos(camYaw)
         )
         let groundY = MeshBuilder.heightAt(x: eye.x, z: eye.z) + 0.7
         eye.y = max(eye.y, groundY)
@@ -271,6 +290,7 @@ final class Game {
             stats = decoded.stats
             customs = decoded.customs
             questStep = decoded.questStep
+            loadCustomBlocks()
             return
         }
         if let data = UserDefaults.standard.data(forKey: "fruitsea_save_v1"),
@@ -280,6 +300,7 @@ final class Game {
             customs = legacy.customs.map { convertLegacy($0) }
             saveAll()
         }
+        loadCustomBlocks()
     }
 
     func convertLegacy(_ l: LegacyAbilityDef) -> AbilityDef {
@@ -307,9 +328,24 @@ final class Game {
         }
         return def
     }
+    func saveCustomBlocks() {
+        if let encoded = try? JSONEncoder().encode(customBlocks) {
+            UserDefaults.standard.set(encoded, forKey: "fruitsea_custom_blocks_v1")
+        }
+    }
+
+    func loadCustomBlocks() {
+        if let data = UserDefaults.standard.data(forKey: "fruitsea_custom_blocks_v1"),
+           let decoded = try? JSONDecoder().decode([CustomBlockDef].self, from: data) {
+            customBlocks = decoded
+        }
+    }
+
     func resetAll() {
         stats = PlayerStats()
         customs = []
+        customBlocks = []
+        saveCustomBlocks()
         questStep = 0
         questKillCount = 0
         bossQuestDone = false
@@ -339,6 +375,7 @@ final class Game {
             hp = min(maxPlayerHp(), hp + 40)
             burst(at: playerPosition() + SIMD3<Float>(0, 2, 0),
                   color: SIMD3<Float>(1.0, 0.85, 0.3), count: 20, speed: 5, life: 0.8, size: 0.2)
+            ringBurst(at: playerPosition() + SIMD3<Float>(0, 0.4, 0), radius: 3, color: SIMD3<Float>(1.0, 0.85, 0.3), count: 22)
         }
     }
 
@@ -504,10 +541,42 @@ final class Game {
         }
     }
 
+    /// Bright expanding flash (one big short-lived particle, no gravity).
+    func flash(at pos: SIMD3<Float>, color: SIMD3<Float>, size: Float = 0.55) {
+        particles.append(Particle(
+            pos: pos, vel: SIMD3<Float>(0, 0, 0),
+            life: 0.16, maxLife: 0.16, size: size, color: color, grav: 0
+        ))
+        if particles.count > 650 {
+            particles.removeFirst(particles.count - 650)
+        }
+    }
+
+    /// Horizontal shockwave ring of particles flying outward.
+    func ringBurst(at pos: SIMD3<Float>, radius: Float, color: SIMD3<Float>, count: Int = 18) {
+        for k in 0..<count {
+            let a = Float(k) / Float(max(1, count)) * Float.pi * 2
+            let dir = SIMD3<Float>(sin(a), 0.12, cos(a))
+            particles.append(Particle(
+                pos: pos,
+                vel: dir * radius * 2.2,
+                life: 0.45, maxLife: 0.45,
+                size: 0.15, color: color, grav: 0
+            ))
+        }
+        if particles.count > 650 {
+            particles.removeFirst(particles.count - 650)
+        }
+    }
+
     // MARK: Combat
 
     func damagePlayer(_ amount: Float) {
-        if godMode || shieldTimer > 0 { return }
+        if godMode { return }
+        if shieldTimer > 0 {
+            burst(at: playerPosition() + SIMD3<Float>(0, 1.2, 0), color: SIMD3<Float>(0.45, 0.85, 1.0), count: 6, speed: 3, life: 0.35, size: 0.14)
+            return
+        }
         hp -= amount
         hurtFlash = 0.3
         if hp <= 0 {
@@ -672,9 +741,40 @@ final class Game {
         if yawOffset != 0 {
             vel = rotated(vel, yaw: yawOffset, pitch: 0, roll: 0)
         }
+        burst(at: origin, color: elementColor(element), count: 3, speed: 1.6, life: 0.25, size: 0.12)
         projectiles.append(Projectile(
             id: nextProjectileId, kind: 0, element: element,
             pos: origin, vel: vel, life: 2.2, damage: damage, size: size,
+            homing: homingStrength > 0.02, pierce: pierce, split: split, homingStrength: homingStrength
+        ))
+        nextProjectileId += 1
+    }
+
+    /// Sword swing in front of the player (custom-block "Удар мечом").
+    func meleeStrike(damage: Float, range: Float, element: Int) {
+        swingTimer = 0
+        let f = forwardDir(playerYaw)
+        burst(at: castOrigin(), color: elementColor(element), count: 8, speed: 3, life: 0.35, size: 0.14)
+        let dmg = damage * damageMultiplier
+        for ei in enemies.indices where enemies[ei].deadTimer < 0 {
+            let dx = enemies[ei].x - playerX
+            let dz = enemies[ei].z - playerZ
+            let dist = sqrt(dx * dx + dz * dz)
+            if dist > range * enemies[ei].scale { continue }
+            let dot = (dx * f.x + dz * f.z) / max(dist, 0.001)
+            if dot < 0.25 && dist > 1.2 { continue }
+            let kx = dx / max(dist, 0.001) * 9
+            let kz = dz / max(dist, 0.001) * 9
+            damageEnemy(ei, damage: dmg, knockX: kx, knockZ: kz, element: element)
+        }
+    }
+
+    func spawnThrowSword(element: Int, speed: Float, size: Float, damage: Float, pierce: Int, split: Bool, homingStrength: Float) {
+        let origin = castOrigin()
+        let vel = castVelocity(speed: speed, origin: origin, upBias: 1.2)
+        projectiles.append(Projectile(
+            id: nextProjectileId, kind: 5, element: element,
+            pos: origin, vel: vel, life: 2.4, damage: damage, size: size,
             homing: homingStrength > 0.02, pierce: pierce, split: split, homingStrength: homingStrength
         ))
         nextProjectileId += 1
@@ -812,6 +912,8 @@ final class Game {
             }
         }
         burst(at: pos, color: elementColor(element), count: 22, speed: 7, life: 0.7, size: 0.22)
+        flash(at: pos, color: elementColor(element), size: 1.1)
+        ringBurst(at: pos + SIMD3<Float>(0, 0.3, 0), radius: 4.2 * size, color: elementColor(element), count: 20)
     }
 
     func nearestEnemyPos(to pos: SIMD3<Float>, range: Float, centers: [SIMD3<Float>]? = nil) -> SIMD3<Float>? {
@@ -878,6 +980,8 @@ final class Game {
             }
         }
         burst(at: center + SIMD3<Float>(0, 1, 0), color: elementColor(element), count: 24, speed: 7, life: 0.7, size: 0.22)
+        flash(at: center + SIMD3<Float>(0, 0.8, 0), color: elementColor(element), size: min(1.4, radius * 0.4))
+        ringBurst(at: center + SIMD3<Float>(0, 0.4, 0), radius: radius, color: elementColor(element), count: 20)
     }
 
     func pullEnemies(radius: Float, distance: Float) {
@@ -1046,6 +1150,25 @@ final class Game {
                 case 21:
                     slowNova(radius: max(1, b.p1), duration: max(0.3, min(6, b.p2)), element: el)
                     inst.pc += 1
+                case 22:
+                    meleeStrike(damage: max(1, b.p1), range: max(1.2, b.p2), element: el)
+                    inst.pc += 1
+                case 23:
+                    let swordPierce = (b.flags >> 2) & 3
+                    let swordSplit = (b.flags & 2) != 0
+                    let swordHoming: Float = (b.flags & 1) != 0 ? 1 : 0
+                    spawnThrowSword(element: el, speed: max(8, b.p1), size: inst.size, damage: b.p2, pierce: swordPierce, split: swordSplit, homingStrength: swordHoming)
+                    inst.pc += 1
+                case 24:
+                    let center = aimPoint ?? (playerPosition() + forwardDir(playerYaw) * 8)
+                    flash(at: center, color: elementColor(el), size: max(0.3, b.p1))
+                    ringBurst(at: center, radius: max(0.6, b.p1 * 1.6), color: elementColor(el), count: 18)
+                    inst.pc += 1
+                case 25:
+                    let selfCenter = playerPosition() + SIMD3<Float>(0, 1.2, 0)
+                    flash(at: selfCenter, color: elementColor(el), size: max(0.3, b.p1))
+                    ringBurst(at: selfCenter, radius: max(0.6, b.p1 * 1.6), color: elementColor(el), count: 18)
+                    inst.pc += 1
                 default:
                     inst.pc += 1
                 }
@@ -1145,6 +1268,9 @@ final class Game {
         camPitch = min(max(camPitch, -1.05), 1.25)
         input.cameraDX = 0
         input.cameraDY = 0
+        let aimTarget: Float = aimMode ? 1 : 0
+        aimBlend += (aimTarget - aimBlend) * (1 - exp(-8 * dt))
+        aimBlend = min(max(aimBlend, 0), 1)
 
         // Timers
         attackCooldown = max(0, attackCooldown - dt)
@@ -1398,6 +1524,8 @@ final class Game {
                     p.vel = vecNormalized(p.vel * (1 - k) + desired * k) * speed
                 }
                 burst(at: p.pos, color: elementColor(p.element), count: 1, speed: 0.5, life: 0.28, size: 0.13 * p.size)
+            } else if p.kind == 0 || p.kind == 1 || p.kind == 5 {
+                burst(at: p.pos, color: elementColor(p.element), count: 1, speed: 0.5, life: 0.25, size: 0.12 * p.size)
             }
 
             var consumed = false
@@ -1502,7 +1630,7 @@ final class Game {
         for i in particles.indices {
             particles[i].life -= dt
             particles[i].pos = particles[i].pos + particles[i].vel * dt
-            particles[i].vel.y -= 5 * dt
+            particles[i].vel.y -= 5 * particles[i].grav * dt
         }
         particles.removeAll { $0.life <= 0 }
     }
@@ -1519,6 +1647,7 @@ final class Game {
             portalCooldown = 1.2
             burst(at: playerPosition() + SIMD3<Float>(0, 1.2, 0),
                   color: SIMD3<Float>(0.6, 0.9, 1.0), count: 16, speed: 4)
+            ringBurst(at: playerPosition() + SIMD3<Float>(0, 0.4, 0), radius: 2.5, color: SIMD3<Float>(0.6, 0.9, 1.0), count: 16)
         } else if dB < 2.4 {
             playerX = portalAX - 4
             playerZ = portalAZ
@@ -1527,6 +1656,7 @@ final class Game {
             portalCooldown = 1.2
             burst(at: playerPosition() + SIMD3<Float>(0, 1.2, 0),
                   color: SIMD3<Float>(0.6, 0.9, 1.0), count: 16, speed: 4)
+            ringBurst(at: playerPosition() + SIMD3<Float>(0, 0.4, 0), radius: 2.5, color: SIMD3<Float>(0.6, 0.9, 1.0), count: 16)
         }
     }
 
@@ -1546,10 +1676,15 @@ final class Game {
             }
         }
         if aimMode, let aim = aimPoint {
+            let pulse = 1 + sin(elapsed * 6) * 0.15
             addPartBox(center: aim + SIMD3<Float>(0, 0.18, 0),
-                       size: SIMD3<Float>(0.3, 0.3, 0.3),
+                       size: SIMD3<Float>(0.5 * pulse, 0.5 * pulse, 0.5 * pulse),
+                       color: SIMD3<Float>(0.55, 0.45, 0.12),
+                       yaw: -elapsed * 3, pitch: elapsed * 2, into: &vertices)
+            addPartBox(center: aim + SIMD3<Float>(0, 0.18, 0),
+                       size: SIMD3<Float>(0.24 * pulse, 0.24 * pulse, 0.24 * pulse),
                        color: SIMD3<Float>(1.0, 0.92, 0.45),
-                       yaw: elapsed * 4, pitch: elapsed * 3, into: &vertices)
+                       yaw: elapsed * 5, pitch: -elapsed * 4, into: &vertices)
         }
         for e in enemies {
             buildEnemy(e, into: &vertices)
@@ -1560,6 +1695,12 @@ final class Game {
         for p in particles {
             let s = max(0.03, p.size * (p.life / max(p.maxLife, 0.001)))
             addPartBox(center: p.pos, size: SIMD3<Float>(s, s, s), color: p.color, yaw: p.life * 7, into: &vertices)
+            if p.size > 0.3 {
+                // Bright core inside big flashes.
+                let hs = s * 0.55
+                let bright = SIMD3<Float>(min(1, p.color.x + 0.35), min(1, p.color.y + 0.35), min(1, p.color.z + 0.35))
+                addPartBox(center: p.pos, size: SIMD3<Float>(hs, hs, hs), color: bright, yaw: -p.life * 9, into: &vertices)
+            }
         }
         buildZones(into: &vertices)
         buildPortals(into: &vertices)
@@ -1770,6 +1911,16 @@ final class Game {
             addPartBox(center: p.pos + dir * (1.35 * s), size: SIMD3<Float>(0.22 * s, 0.22 * s, 0.5 * s),
                        color: SIMD3<Float>(0.80, 0.83, 0.88), yaw: yawOfVel, pitch: pitchOfVel, into: &vertices)
             addPartBox(center: p.pos - dir * (1.15 * s), size: SIMD3<Float>(0.55 * s, 0.08 * s, 0.35 * s),
+                       color: elementColor(p.element), yaw: yawOfVel, pitch: pitchOfVel, into: &vertices)
+        } else if p.kind == 5 {
+            // Thrown sword
+            let dir = vecNormalized(p.vel)
+            let pitchOfVel = -asin(max(-1, min(1, p.vel.y / max(vecLength(p.vel), 0.001))))
+            addPartBox(center: p.pos, size: SIMD3<Float>(0.14 * s, 0.32 * s, 2.2 * s),
+                       color: SIMD3<Float>(0.80, 0.83, 0.90), yaw: yawOfVel, pitch: pitchOfVel, into: &vertices)
+            addPartBox(center: p.pos + dir * (1.25 * s), size: SIMD3<Float>(0.10 * s, 0.36 * s, 0.45 * s),
+                       color: SIMD3<Float>(0.92, 0.94, 0.98), yaw: yawOfVel, pitch: pitchOfVel, into: &vertices)
+            addPartBox(center: p.pos - dir * (0.95 * s), size: SIMD3<Float>(0.7 * s, 0.12 * s, 0.16 * s),
                        color: elementColor(p.element), yaw: yawOfVel, pitch: pitchOfVel, into: &vertices)
         } else {
             let col = elementColor(p.element)

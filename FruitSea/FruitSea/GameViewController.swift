@@ -47,6 +47,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        view.multipleTouchEnabled = true
         guard let device = MTLCreateSystemDefaultDevice() else {
             view.backgroundColor = .black
             return
@@ -56,6 +57,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         metalView.autoresizingMask = UIView.AutoresizingMask([.flexibleWidth, .flexibleHeight])
         metalView.clearColor = MTLClearColor(red: 0.55, green: 0.75, blue: 0.95, alpha: 1.0)
         metalView.preferredFramesPerSecond = 60
+        metalView.multipleTouchEnabled = true
 
         let renderer = Renderer(device: device)
         metalView.delegate = renderer
@@ -70,6 +72,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         // HUD
         hudView = HUDView(frame: view.bounds)
         hudView.autoresizingMask = UIView.AutoresizingMask([.flexibleWidth, .flexibleHeight])
+        hudView.isUserInteractionEnabled = false
         view.addSubview(hudView)
 
         // Joystick visuals
@@ -140,9 +143,15 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         view.addSubview(constructButton)
 
         refreshAbilities()
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.resetJoystick()
+        }
 
         Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
             guard let self = self, let game = self.renderer?.game else { return }
+            if let joy = self.joystickTouch, joy.phase == .ended || joy.phase == .cancelled {
+                self.resetJoystick()
+            }
             self.hudView.update(
                 stats: game.stats,
                 hp: game.hp,
@@ -207,9 +216,13 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard joystickTouch == nil, let touch = touches.first else { return }
+        if let active = joystickTouch, active.phase == .ended || active.phase == .cancelled {
+            resetJoystick()
+        }
+        guard joystickTouch == nil,
+              let touch = touches.first(where: { $0.location(in: view).x < view.bounds.width * 0.55 }) else { return }
         let loc = touch.location(in: view)
-        guard loc.x < view.bounds.width * 0.45 else { return }
+        guard loc.x < view.bounds.width * 0.55 else { return }
         joystickTouch = touch
         joystickBaseCenter = loc
         joyBase.center = loc
@@ -219,7 +232,12 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let active = joystickTouch, touches.contains(active) else { return }
+        guard let active = joystickTouch else { return }
+        if active.phase == .ended || active.phase == .cancelled {
+            resetJoystick()
+            return
+        }
+        guard touches.contains(active) else { return }
         let loc = active.location(in: view)
         var dx = loc.x - joystickBaseCenter.x
         var dy = loc.y - joystickBaseCenter.y
@@ -234,13 +252,13 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        if let active = joystickTouch, touches.contains(active) {
+        if let active = joystickTouch, touches.contains(active) || active.phase == .ended || active.phase == .cancelled {
             resetJoystick()
         }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        if let active = joystickTouch, touches.contains(active) {
+        if let active = joystickTouch, touches.contains(active) || active.phase == .ended || active.phase == .cancelled {
             resetJoystick()
         }
     }
@@ -409,6 +427,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
             panel.removeFromSuperview()
             adminPanel = nil
         } else if let game = renderer?.game {
+            resetJoystick()
             let panel = AdminPanelView(game: game)
             panel.frame = view.bounds
             panel.autoresizingMask = UIView.AutoresizingMask([.flexibleWidth, .flexibleHeight])
@@ -441,6 +460,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
 
     private func presentConstructor(editIndex: Int?) {
         guard let game = renderer?.game else { return }
+        resetJoystick()
         let panel = AbilityConstructorView(game: game)
         panel.frame = view.bounds
         panel.autoresizingMask = UIView.AutoresizingMask([.flexibleWidth, .flexibleHeight])

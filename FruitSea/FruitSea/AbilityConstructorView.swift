@@ -16,6 +16,7 @@ final class AbilityConstructorView: UIView {
     private let bottomBar = UIView()
     private var titleLabel: UILabel!
     private let nameField = UITextField()
+    private let customBlockNameField = UITextField()
     private let elementSeg = UISegmentedControl(items: ["🔥 Огонь", "❄️ Лёд", "⚡ Молния", "🌑 Тьма"])
     private var sizeSlider: UISlider!
     private var sizeValue: UILabel!
@@ -25,12 +26,14 @@ final class AbilityConstructorView: UIView {
     private var saveButton: UIButton!
 
     private let libraryScroll = UIScrollView()
+    private let customBlockScroll = UIScrollView()
     private let modeLabel = UILabel()
     private var duplicateButton: UIButton!
     private var deleteAbilityButton: UIButton!
 
     private var draftBlocks: [AbilityBlock] = []
     private var editingIndex: Int?
+    private var insertAfterIndex: Int?
     private var stackTopY: CGFloat = 0
 
     private struct BlockMeta {
@@ -69,7 +72,11 @@ final class AbilityConstructorView: UIView {
         BlockMeta(name: "🦘 Прыжок", p1Title: "Сила", p1Min: 4, p1Max: 30, p1Def: 14, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: true, needsP2: false),
         BlockMeta(name: "✳️ Веер", p1Title: "Снарядов", p1Min: 1, p1Max: 9, p1Def: 5, p2Title: "Урон", p2Min: 1, p2Max: 120, p2Def: 20, needsP1: true, needsP2: true),
         BlockMeta(name: "🛡 Щит", p1Title: "Секунды", p1Min: 1, p1Max: 8, p1Def: 3, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: true, needsP2: false),
-        BlockMeta(name: "❄️ Нова", p1Title: "Радиус", p1Min: 2, p1Max: 20, p1Def: 8, p2Title: "Замедление, с", p2Min: 0.5, p2Max: 5, p2Def: 2, needsP1: true, needsP2: true)
+        BlockMeta(name: "❄️ Нова", p1Title: "Радиус", p1Min: 2, p1Max: 20, p1Def: 8, p2Title: "Замедление, с", p2Min: 0.5, p2Max: 5, p2Def: 2, needsP1: true, needsP2: true),
+        BlockMeta(name: "🗡️ Удар мечом", p1Title: "Урон", p1Min: 1, p1Max: 150, p1Def: 35, p2Title: "Дальность", p2Min: 1.5, p2Max: 6, p2Def: 3, needsP1: true, needsP2: true),
+        BlockMeta(name: "🗡️ Летящий меч", p1Title: "Скорость", p1Min: 8, p1Max: 60, p1Def: 30, p2Title: "Урон", p2Min: 1, p2Max: 150, p2Def: 40, needsP1: true, needsP2: true),
+        BlockMeta(name: "✨ Вспышка в точке", p1Title: "Размер", p1Min: 0.5, p1Max: 4, p1Def: 1.2, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: true, needsP2: false),
+        BlockMeta(name: "✨ Вспышка на себе", p1Title: "Размер", p1Min: 0.5, p1Max: 4, p1Def: 1.2, p2Title: "", p2Min: 0, p2Max: 1, p2Def: 0, needsP1: true, needsP2: false)
     ]
 
     init(game: Game) {
@@ -243,7 +250,31 @@ final class AbilityConstructorView: UIView {
         paletteScroll.contentSize = CGSize(width: px + 6, height: 42)
         y += 50
 
-        addSectionLabel("🧩 ТВОЯ ПРОГРАММА (сверху вниз)", y: &y, in: content)
+        addSectionLabel("🧩 МОИ БЛОКИ — удерживай чип, чтобы удалить", y: &y, in: content)
+        customBlockNameField.placeholder = "Название моего блока"
+        customBlockNameField.textColor = .white
+        customBlockNameField.backgroundColor = UIColor(white: 1, alpha: 0.12)
+        customBlockNameField.layer.cornerRadius = 8
+        customBlockNameField.font = UIFont.systemFont(ofSize: 14)
+        customBlockNameField.returnKeyType = .done
+        customBlockNameField.frame = CGRect(x: 16, y: y, width: 188, height: 36)
+        customBlockNameField.addAction(UIAction { [weak self] _ in self?.customBlockNameField.resignFirstResponder() }, for: .editingDidEndOnExit)
+        content.addSubview(customBlockNameField)
+        let saveBlockButton = makePaletteButton(title: "💾 Сохранить")
+        saveBlockButton.frame = CGRect(x: 212, y: y, width: 112, height: 36)
+        saveBlockButton.addAction(UIAction { [weak self] _ in
+            self?.saveCurrentAsCustomBlock()
+        }, for: .touchUpInside)
+        content.addSubview(saveBlockButton)
+        y += 44
+        customBlockScroll.frame = CGRect(x: 16, y: y, width: 308, height: 40)
+        customBlockScroll.showsHorizontalScrollIndicator = false
+        customBlockScroll.alwaysBounceHorizontal = true
+        content.addSubview(customBlockScroll)
+        y += 48
+        rebuildCustomBlockChips()
+
+        addSectionLabel("🧩 ТВОЯ ПРОГРАММА — тап по номеру = точка вставки 📍", y: &y, in: content)
         stackTopY = y
         blocksStack.frame = CGRect(x: 0, y: y, width: 340, height: 10)
         content.addSubview(blocksStack)
@@ -351,6 +382,7 @@ final class AbilityConstructorView: UIView {
 
     private func startNewDraft() {
         editingIndex = nil
+        insertAfterIndex = nil
         draftBlocks = defaultDraftBlocks()
         nameField.text = uniqueName("Моя сила", excluding: nil)
         elementSeg.selectedSegmentIndex = 0
@@ -371,6 +403,7 @@ final class AbilityConstructorView: UIView {
         }
         let def = game.customs[index]
         editingIndex = index
+        insertAfterIndex = nil
         draftBlocks = normalizedBlocks(def.blocks)
         nameField.text = def.name
         elementSeg.selectedSegmentIndex = min(max(def.element, 0), 3)
@@ -399,6 +432,7 @@ final class AbilityConstructorView: UIView {
 
     private func loadTemplate(_ kind: Int) {
         editingIndex = nil
+        insertAfterIndex = nil
         switch kind {
         case 0:
             nameField.text = uniqueName("Очередь", excluding: nil)
@@ -441,6 +475,100 @@ final class AbilityConstructorView: UIView {
         scrollProgramToBottom()
     }
 
+    // MARK: Custom blocks (user-defined reusable fragments)
+
+    private func uniqueBlockName(_ base: String) -> String {
+        var name = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { name = "Мой блок" }
+        if !game.customBlocks.contains(where: { $0.name == name }) { return name }
+        var i = 2
+        while game.customBlocks.contains(where: { $0.name == "\(name) \(i)" }) { i += 1 }
+        return "\(name) \(i)"
+    }
+
+    private func saveCurrentAsCustomBlock() {
+        let fragment = normalizedBlocks(draftBlocks)
+        guard !fragment.isEmpty else { return }
+        let raw = (customBlockNameField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = raw.isEmpty ? (nameField.text ?? "Мой блок") : raw
+        let name = uniqueBlockName(base)
+        game.customBlocks.append(CustomBlockDef(name: name, blocks: fragment))
+        game.saveCustomBlocks()
+        customBlockNameField.text = ""
+        rebuildCustomBlockChips()
+    }
+
+    private func rebuildCustomBlockChips() {
+        for sub in customBlockScroll.subviews {
+            sub.removeFromSuperview()
+        }
+        if game.customBlocks.isEmpty {
+            let hint = UILabel()
+            hint.text = "Пока нет своих блоков — собери программу и нажми «Сохранить»"
+            hint.textColor = UIColor(white: 1, alpha: 0.55)
+            hint.font = UIFont.systemFont(ofSize: 12)
+            hint.frame = CGRect(x: 0, y: 10, width: 308, height: 20)
+            customBlockScroll.addSubview(hint)
+            customBlockScroll.contentSize = CGSize(width: 308, height: 40)
+            return
+        }
+        var x: CGFloat = 0
+        for i in game.customBlocks.indices {
+            let def = game.customBlocks[i]
+            let title = "🧩 " + def.name
+            let width = CGFloat(min(200, max(116, title.count * 9 + 36)))
+            let chip = makeLibraryChip(title: title, selected: false)
+            chip.frame = CGRect(x: x, y: 2, width: width, height: 36)
+            chip.tag = i
+            chip.addAction(UIAction { [weak self] _ in
+                self?.insertCustomBlock(at: i)
+            }, for: .touchUpInside)
+            chip.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(customBlockLongPress(_:))))
+            customBlockScroll.addSubview(chip)
+            x += width + 10
+        }
+        customBlockScroll.contentSize = CGSize(width: x + 6, height: 40)
+    }
+
+    @objc private func customBlockLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, let view = gesture.view else { return }
+        deleteCustomBlock(at: view.tag)
+    }
+
+    private func deleteCustomBlock(at index: Int) {
+        guard game.customBlocks.indices.contains(index) else { return }
+        game.customBlocks.remove(at: index)
+        game.saveCustomBlocks()
+        rebuildCustomBlockChips()
+    }
+
+    private func insertionIndex() -> Int {
+        guard let after = insertAfterIndex else { return draftBlocks.count }
+        return min(max(after + 1, 0), draftBlocks.count)
+    }
+
+    private func insertCustomBlock(at index: Int) {
+        guard game.customBlocks.indices.contains(index) else { return }
+        let fragment = normalizedBlocks(game.customBlocks[index].blocks)
+        guard !fragment.isEmpty else { return }
+        let pos = insertionIndex()
+        draftBlocks.insert(contentsOf: fragment, at: pos)
+        insertAfterIndex = pos + fragment.count - 1
+        rebuildList()
+        updateCost()
+        scrollToBlock(pos)
+    }
+
+    private func scrollToBlock(_ index: Int) {
+        guard blocksStack.subviews.indices.contains(index) else {
+            scrollProgramToBottom()
+            return
+        }
+        let rowY = stackTopY + blocksStack.subviews[index].frame.origin.y
+        let targetY = max(0, rowY - 70)
+        scroll.setContentOffset(CGPoint(x: 0, y: targetY), animated: true)
+    }
+
     // MARK: Block list editing
 
     private func scrollProgramToBottom() {
@@ -450,15 +578,18 @@ final class AbilityConstructorView: UIView {
 
     private func addBlock(type: Int) {
         let meta = metas[type]
-        draftBlocks.append(AbilityBlock(type: type, p1: meta.p1Def, p2: meta.p2Def))
+        let pos = insertionIndex()
+        draftBlocks.insert(AbilityBlock(type: type, p1: meta.p1Def, p2: meta.p2Def), at: pos)
+        insertAfterIndex = pos
         rebuildList()
         updateCost()
-        scrollProgramToBottom()
+        scrollToBlock(pos)
     }
 
     private func duplicateBlock(index: Int) {
         guard draftBlocks.indices.contains(index) else { return }
         draftBlocks.insert(draftBlocks[index], at: index + 1)
+        insertAfterIndex = index + 1
         rebuildList()
         updateCost()
         scrollProgramToBottom()
@@ -468,12 +599,14 @@ final class AbilityConstructorView: UIView {
         let target = index + dir
         guard draftBlocks.indices.contains(index), draftBlocks.indices.contains(target) else { return }
         draftBlocks.swapAt(index, target)
+        insertAfterIndex = nil
         rebuildList()
     }
 
     private func deleteBlock(index: Int) {
         guard draftBlocks.indices.contains(index) else { return }
         draftBlocks.remove(at: index)
+        insertAfterIndex = nil
         rebuildList()
         updateCost()
     }
@@ -523,6 +656,10 @@ final class AbilityConstructorView: UIView {
                 row.layer.borderWidth = 1
                 row.layer.borderColor = UIColor.white.withAlphaComponent(0.35).cgColor
             }
+            if insertAfterIndex == i {
+                row.layer.borderWidth = 2
+                row.layer.borderColor = UIColor.systemGreen.cgColor
+            }
             row.frame = CGRect(x: 8, y: y, width: 324, height: rowH)
             blocksStack.addSubview(row)
 
@@ -534,11 +671,18 @@ final class AbilityConstructorView: UIView {
                 row.addSubview(guide)
             }
 
-            let title = UILabel()
-            title.text = "\(i + 1). \(meta.name)"
-            title.textColor = .white
-            title.font = UIFont.boldSystemFont(ofSize: 13)
-            title.frame = CGRect(x: 14 + CGFloat(displayDepth) * 12, y: 6, width: 148, height: 20)
+            let isInsertPoint = insertAfterIndex == i
+            let title = UIButton(type: .system)
+            title.setTitle("\(i + 1). \(meta.name)" + (isInsertPoint ? " 📍" : ""), for: .normal)
+            title.setTitleColor(isInsertPoint ? UIColor.systemGreen : .white, for: .normal)
+            title.titleLabel?.font = UIFont.boldSystemFont(ofSize: 13)
+            title.contentHorizontalAlignment = .left
+            title.frame = CGRect(x: 14 + CGFloat(displayDepth) * 12, y: 4, width: 158, height: 24)
+            title.addAction(UIAction { [weak self] _ in
+                guard let self = self else { return }
+                self.insertAfterIndex = (self.insertAfterIndex == i) ? nil : i
+                self.rebuildList()
+            }, for: .touchUpInside)
             row.addSubview(title)
 
             let copyBtn = makeMiniButton(title: "📋", color: .white)
@@ -584,7 +728,7 @@ final class AbilityConstructorView: UIView {
                 }
                 paramY += 28
             }
-            if b.type == 0 {
+            if b.type == 0 || b.type == 23 {
                 let onColor = UIColor(red: 0.2, green: 0.65, blue: 0.35, alpha: 1)
                 let offColor = UIColor(white: 1, alpha: 0.15)
                 let pierceNow = (b.flags >> 2) & 3
@@ -817,6 +961,12 @@ final class AbilityConstructorView: UIView {
             return 12 + Int(b.p1 * 4)
         case 21:
             return 10 + Int(b.p1 * 0.5) + Int(b.p2 * 4)
+        case 22:
+            return 12 + Int(b.p1 * 0.5) + Int(b.p2 * 2)
+        case 23:
+            return 16 + Int(b.p2 * 0.5) + ((b.flags >> 2) & 3) * 6 + ((b.flags & 2) != 0 ? 12 : 0) + ((b.flags & 1) != 0 ? 10 : 0)
+        case 24, 25:
+            return 4 + Int(b.p1 * 4)
         default:
             return 0
         }
