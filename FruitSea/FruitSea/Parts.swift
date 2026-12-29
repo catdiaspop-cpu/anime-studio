@@ -57,3 +57,41 @@ func addPartBox(
     MeshBuilder.appendQuad(tbl, tfl, tfr, tbr, color: color, into: &vertices)
     MeshBuilder.appendQuad(bfl, bbl, bbr, bfr, color: color, into: &vertices)
 }
+
+/// Fake ground shadow: a flat dark quad (no shadow maps in this renderer).
+/// `alpha` 0...1 blends from barely-there to a solid contact shadow.
+func addBlobShadow(center: SIMD3<Float>, radius: Float, alpha: Float, into vertices: inout [Vertex]) {
+    let light = SIMD3<Float>(0.34, 0.36, 0.40)
+    let dark = SIMD3<Float>(0.04, 0.045, 0.06)
+    let col = light + (dark - light) * alpha
+    let r = radius
+    MeshBuilder.appendQuad(
+        SIMD3<Float>(center.x - r, center.y, center.z - r),
+        SIMD3<Float>(center.x - r, center.y, center.z + r),
+        SIMD3<Float>(center.x + r, center.y, center.z + r),
+        SIMD3<Float>(center.x + r, center.y, center.z - r),
+        color: col, into: &vertices)
+}
+
+/// Wireframe-ish cube outline made of thin edge boxes — used for the
+/// block-placement ghost preview in build/survival modes.
+func addCubeEdges(center: SIMD3<Float>, half: Float, thickness: Float, color: SIMD3<Float>, into vertices: inout [Vertex]) {
+    let h = half
+    let t = thickness
+    for sx in [-1.0, 1.0] {
+        for sz in [-1.0, 1.0] {
+            addPartBox(center: center + SIMD3<Float>(sx * h, 0, sz * h),
+                       size: SIMD3<Float>(t, h * 2, t), color: color, into: &vertices)
+        }
+    }
+    for sy in [-1.0, 1.0] {
+        addPartBox(center: center + SIMD3<Float>(0, sy * h, -h),
+                   size: SIMD3<Float>(h * 2, t, t), color: color, into: &vertices)
+        addPartBox(center: center + SIMD3<Float>(0, sy * h, h),
+                   size: SIMD3<Float>(h * 2, t, t), color: color, into: &vertices)
+        addPartBox(center: center + SIMD3<Float>(-h, sy * h, 0),
+                   size: SIMD3<Float>(t, t, h * 2), color: color, into: &vertices)
+        addPartBox(center: center + SIMD3<Float>(h, sy * h, 0),
+                   size: SIMD3<Float>(t, t, h * 2), color: color, into: &vertices)
+    }
+}

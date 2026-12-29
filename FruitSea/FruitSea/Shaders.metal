@@ -10,7 +10,13 @@ struct VertexIn {
 struct Uniforms {
     float4x4 mvp;
     float4x4 model;
-    float4   cameraPos;
+    float4   cameraPos;   // xyz: eye, w: fog density
+    float4   sunDir;      // xyz: direction to sun, w: intensity
+    float4   sunColor;    // rgb: sun tint, w: ambient level
+    float4   skyZenith;   // rgb
+    float4   skyHorizon;  // rgb, w: time (seconds, water sparkle)
+    float4   flashPos;    // xyz: flashlight origin, w: intensity
+    float4   flashDir;    // xyz: direction, w: inner cosine
 };
 
 struct VertexOut {
@@ -33,15 +39,38 @@ vertex VertexOut vertex_main(VertexIn in [[stage_in]],
 
 fragment float4 fragment_main(VertexOut in [[stage_in]],
                               constant Uniforms &uniforms [[buffer(1)]]) {
-    float3 lightDir = normalize(float3(0.5, 0.8, 0.35));
-    float diffuse = max(dot(normalize(in.normal), lightDir), 0.0);
-    float3 color = in.color * (0.35 + 0.65 * diffuse);
-    float fogDensity = uniforms.cameraPos.w > 0.0001 ? uniforms.cameraPos.w : 0.006;
-    if (uniforms.cameraPos.w > 0.02) { color *= 0.45; }
+    float3 n = normalize(in.normal);
+    float3 sunDir = normalize(uniforms.sunDir.xyz);
+    float diffuse = max(dot(n, sunDir), 0.0);
+    float3 ambient = mix(uniforms.skyHorizon.rgb * 0.55,
+                         uniforms.skyZenith.rgb * 0.75 + float3(0.12),
+                         n.y * 0.5 + 0.5) * uniforms.sunColor.w;
+    float3 color = in.color * (ambient + uniforms.sunColor.rgb * diffuse * uniforms.sunDir.w);
 
+    // Flashlight cone (horror mode / survival nights)
+    float flashI = uniforms.flashPos.w;
+    if (flashI > 0.001) {
+        float3 toFrag = in.worldPos - uniforms.flashPos.xyz;
+        float fd = length(toFrag);
+        float cone = dot(toFrag / max(fd, 0.001), normalize(uniforms.flashDir.xyz));
+        float spot = smoothstep(uniforms.flashDir.w - 0.28, uniforms.flashDir.w, cone);
+        float atten = exp(-fd * 0.055);
+        color += in.color * float3(1.0, 0.92, 0.75) * (spot * atten * flashI * 1.6);
+    }
+
+    // Water sparkle near sea level
+    float time = uniforms.skyHorizon.w;
+    if (in.worldPos.y < 0.15) {
+        float sparkle = sin(in.worldPos.x * 2.6 + time * 2.0) * sin(in.worldPos.z * 3.1 - time * 1.6);
+        color += float3(0.10, 0.12, 0.13) * max(sparkle, 0.0);
+    }
+
+    float fogDensity = uniforms.cameraPos.w > 0.0001 ? uniforms.cameraPos.w : 0.006;
     float dist = length(uniforms.cameraPos.xyz - in.worldPos);
     float fogFactor = 1.0 - exp(-dist * fogDensity);
-    float3 skyColor = uniforms.cameraPos.w > 0.02 ? float3(0.02, 0.03, 0.06) : float3(0.55, 0.75, 0.95);
+    float3 viewDir = (in.worldPos - uniforms.cameraPos.xyz) / max(dist, 0.001);
+    float h = clamp(viewDir.y * 0.5 + 0.5, 0.0, 1.0);
+    float3 skyColor = mix(uniforms.skyHorizon.rgb, uniforms.skyZenith.rgb, pow(h, 1.4));
     color = mix(color, skyColor, clamp(fogFactor, 0.0, 1.0));
 
     return float4(color, 1.0);

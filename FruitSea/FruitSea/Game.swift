@@ -260,6 +260,10 @@ final class Game {
     var arenaBestWave: Int = 0
     var buildBestHeight: Int = 0
     var survivalBestDays: Int = 0
+    var shakeAmount: Float = 0
+    var hitstopTimer: Float = 0
+    var cloudBases: [(Float, Float, Float, Float)] = []
+    var starDirs: [SIMD3<Float>] = []
     var raceTime: Float = 0
     var raceIndex: Int = 0
     var raceFinished: Bool = false
@@ -684,6 +688,7 @@ final class Game {
         }
         hp -= amount
         hurtFlash = 0.3
+        shakeAmount = min(0.6, shakeAmount + 0.18)
         if hp <= 0 {
             hp = maxPlayerHp()
             if mode == .arena {
@@ -733,6 +738,8 @@ final class Game {
             questKillCount += 1
             stats.money += boss ? 400 : 25
             if boss {
+                hitstopTimer = 0.16
+                shakeAmount = min(0.7, shakeAmount + 0.45)
                 stats.gems += 5
                 if questStep == 2 { bossQuestDone = true }
             } else if Int.random(in: 0..<4) == 0 {
@@ -1840,6 +1847,10 @@ final class Game {
         buildHorrorOrbs(into: &vertices)
         buildFoodPickups(into: &vertices)
         buildHorrorPortal(into: &vertices)
+        buildClouds(into: &vertices)
+        buildStars(into: &vertices)
+        buildArenaTorches(into: &vertices)
+        buildBlockGhost(into: &vertices)
         for e in enemies {
             buildEnemy(e, into: &vertices)
         }
@@ -1875,6 +1886,7 @@ final class Game {
 
     func buildPlayer(into vertices: inout [Vertex]) {
         if jetMounted { return }
+        addBlobShadow(center: SIMD3<Float>(playerX, groundHeightAt(playerX, playerZ) + 0.06, playerZ), radius: 0.75, alpha: 1.0, into: &vertices)
         let origin = playerPosition()
         let yaw = playerYaw
         let legSwing = sin(walkPhase) * 0.55 * moveBlend
@@ -1938,6 +1950,7 @@ final class Game {
     }
 
     func buildEnemy(_ e: Enemy, into vertices: inout [Vertex]) {
+        addBlobShadow(center: SIMD3<Float>(e.x, MeshBuilder.heightAt(x: e.x, z: e.z) + 0.06, e.z), radius: 0.8 * e.scale, alpha: 0.9, into: &vertices)
         let s = e.scale
         let origin = SIMD3<Float>(e.x, MeshBuilder.heightAt(x: e.x, z: e.z), e.z)
         let fall = e.deathAnim * Float.pi * 0.48

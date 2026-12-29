@@ -534,6 +534,7 @@ extension Game {
     }
 
     func updateHorror() {
+        spawnRainDrops()
         let pp = playerPosition() + SIMD3<Float>(0, 1, 0)
         var idx = horrorOrbs.count - 1
         while idx >= 0 {
@@ -624,6 +625,10 @@ extension Game {
     }
 
     func buildJet(_ j: FighterJet, into vertices: inout [Vertex]) {
+        let jetGroundY = MeshBuilder.heightAt(x: j.x, z: j.z) + 0.07
+        let altitude = max(0, j.y - jetGroundY)
+        let shadowAlpha = min(1, max(0.25, 1 - altitude / 34))
+        addBlobShadow(center: SIMD3<Float>(j.x, jetGroundY, j.z), radius: 2.9 + altitude * 0.05, alpha: shadowAlpha, into: &vertices)
         let origin = SIMD3<Float>(j.x, j.y, j.z)
         let steel = SIMD3<Float>(0.55, 0.62, 0.72)
         let accent = SIMD3<Float>(0.20, 0.45, 0.85)
@@ -658,6 +663,9 @@ extension Game {
         for (idx, ring) in rings.enumerated() where !ring.collected {
             if mode == .race && idx != raceIndex { continue }
             let seg: Float = mode == .race ? 0.8 + sin(elapsed * 6) * 0.15 : 0.55
+            if mode == .race {
+                addPartBox(center: ring.pos + SIMD3<Float>(0, 14, 0), size: SIMD3<Float>(0.28, 28, 0.28), color: gold, into: &vertices)
+            }
             let right = SIMD3<Float>(cos(ring.yaw), 0, -sin(ring.yaw))
             for k in 0..<10 {
                 let a = elapsed * 0.8 + Float(k) / 10 * Float.pi * 2
@@ -764,6 +772,7 @@ extension Game {
             saveAll()
             flash(at: playerPosition() + SIMD3<Float>(0, 2, 0), color: SIMD3<Float>(1, 0.9, 0.5), size: 1.0)
         }
+        if nightNow { spawnRainDrops() }
         lastSurvivalNight = nightNow
         hunger = max(0, hunger - dt * 100 / 150)
         if hunger <= 0 {
@@ -795,6 +804,99 @@ extension Game {
             addPartBox(center: bob, size: SIMD3<Float>(0.55, 0.4, 0.55), color: SIMD3<Float>(0.30, 0.55, 0.28), yaw: elapsed + Float(i), into: &vertices)
             addPartBox(center: bob + SIMD3<Float>(0, 0.35, 0), size: SIMD3<Float>(0.32, 0.32, 0.32), color: SIMD3<Float>(0.90, 0.25, 0.25), yaw: -elapsed * 1.5, into: &vertices)
         }
+    }
+
+    // MARK: Atmosphere (clouds, stars, rain, torches, ghost preview)
+
+    func spawnRainDrops() {
+        guard particles.count < 900 else { return }
+        let pp = playerPosition()
+        for _ in 0..<10 {
+            let ox = Float.random(in: -13...13)
+            let oz = Float.random(in: -13...13)
+            let oy = 8 + Float.random(in: 0...4)
+            particles.append(Particle(
+                pos: SIMD3<Float>(pp.x + ox, pp.y + oy, pp.z + oz),
+                vel: SIMD3<Float>(-1.5, -19, 0.5),
+                life: 0.55, maxLife: 0.55, size: 0.09,
+                color: SIMD3<Float>(0.6, 0.75, 0.95), grav: 0
+            ))
+        }
+    }
+
+    func buildClouds(into vertices: inout [Vertex]) {
+        if mode == .horror { return }
+        if cloudBases.isEmpty {
+            var rng = SimpleRNG(seed: 777)
+            for _ in 0..<22 {
+                let x = -140 + rng.nextFloat() * 340
+                let z = -160 + rng.nextFloat() * 280
+                let y = 42 + rng.nextFloat() * 16
+                let s = 4 + rng.nextFloat() * 7
+                cloudBases.append((x, z, y, s))
+            }
+        }
+        let white = SIMD3<Float>(0.96, 0.97, 1.0)
+        let span: Float = 360
+        for (i, c) in cloudBases.enumerated() {
+            var wx = (c.0 + elapsed * 1.1 + 160).truncatingRemainder(dividingBy: span)
+            if wx < 0 { wx += span }
+            wx -= 160
+            let center = SIMD3<Float>(wx, c.2, c.1)
+            addPartBox(center: center, size: SIMD3<Float>(c.3 * 2.2, c.3 * 0.55, c.3 * 1.2), color: white, into: &vertices)
+            addPartBox(center: center + SIMD3<Float>(c.3 * 0.9, c.3 * 0.3, c.3 * 0.3), size: SIMD3<Float>(c.3 * 1.3, c.3 * 0.45, c.3 * 0.9), color: white, yaw: Float(i), into: &vertices)
+        }
+    }
+
+    func buildStars(into vertices: inout [Vertex]) {
+        let sky = computeSky(mode: mode, cycle: survivalCycle)
+        guard sky.nightFactor > 0.4 else { return }
+        if starDirs.isEmpty {
+            var rng = SimpleRNG(seed: 4242)
+            for _ in 0..<90 {
+                let a = rng.nextFloat() * Float.pi * 2
+                let y = 0.25 + rng.nextFloat() * 0.75
+                let rr = sqrt(max(0, 1 - y * y))
+                starDirs.append(vecNormalized(SIMD3<Float>(cos(a) * rr, y, sin(a) * rr)))
+            }
+        }
+        let center = playerPosition()
+        for (i, d) in starDirs.enumerated() {
+            let tw = 0.7 + 0.3 * sin(elapsed * 2 + Float(i) * 1.7)
+            let sz = 1.1 * tw * sky.nightFactor
+            let col = SIMD3<Float>(0.9, 0.93, 1.0) * (0.35 + 0.65 * sky.nightFactor)
+            addPartBox(center: center + d * 175, size: SIMD3<Float>(sz, sz, sz), color: col, into: &vertices)
+        }
+    }
+
+    func buildArenaTorches(into vertices: inout [Vertex]) {
+        guard mode == .arena else { return }
+        let cx: Float = 150
+        let cz: Float = -70
+        let pole = SIMD3<Float>(0.35, 0.25, 0.18)
+        for k in 0..<4 {
+            let a = Float(k) / 4 * Float.pi * 2 + Float.pi / 4
+            let tx = cx + cos(a) * 15
+            let tz = cz + sin(a) * 15
+            let gy = MeshBuilder.heightAt(x: tx, z: tz)
+            addPartBox(center: SIMD3<Float>(tx, gy + 1.6, tz), size: SIMD3<Float>(0.35, 3.2, 0.35), color: pole, into: &vertices)
+            let flick = 0.85 + sin(elapsed * 11 + Float(k) * 2.4) * 0.18
+            addPartBox(center: SIMD3<Float>(tx, gy + 3.6, tz), size: SIMD3<Float>(0.55 * flick, 0.9 * flick, 0.55 * flick), color: SIMD3<Float>(1, 0.6, 0.2), yaw: elapsed * 3 + Float(k), into: &vertices)
+            addPartBox(center: SIMD3<Float>(tx, gy + 4.3, tz), size: SIMD3<Float>(0.3, 0.5, 0.3), color: SIMD3<Float>(1, 0.85, 0.4), yaw: -elapsed * 4, into: &vertices)
+        }
+    }
+
+    func buildBlockGhost(into vertices: inout [Vertex]) {
+        guard mode == .build || mode == .survival else { return }
+        let target = buildTargetPoint()
+        let gx = Int(target.x.rounded(.down))
+        let gz = Int(target.z.rounded(.down))
+        let level = (blockTopLevel[cellKey(gx, gz)] ?? -1) + 1
+        guard level < 16 else { return }
+        let center = blockCenter(gx, gz, level)
+        let pulse = 0.75 + sin(elapsed * 6) * 0.25
+        let col = SIMD3<Float>(1.0, 0.95, 0.6) * pulse + SIMD3<Float>(0.25, 0.2, 0.0)
+        addCubeEdges(center: center, half: 0.53, thickness: 0.09, color: col, into: &vertices)
     }
 
 }

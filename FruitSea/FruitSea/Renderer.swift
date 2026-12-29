@@ -99,7 +99,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var dynamicBuffer: MTLBuffer
     private var dynamicCapacity = 120000
     private var reusableDynamicVertices: [Vertex] = []
-    private var reusableUniforms: [Float] = [Float](repeating: 0, count: 36)
+    private var reusableUniforms: [Float] = [Float](repeating: 0, count: 60)
     private var lastTimestamp: Double = 0
 
     private var yaw: Float = 0.7
@@ -159,7 +159,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             options: []
         )!
         self.uniformBuffer = device.makeBuffer(
-            length: 36 * MemoryLayout<Float>.size,
+            length: 60 * MemoryLayout<Float>.size,
             options: [.storageModeShared]
         )!
         self.dynamicBuffer = device.makeBuffer(
@@ -184,8 +184,13 @@ final class Renderer: NSObject, MTKViewDelegate {
         guard let drawable = view.currentDrawable, let depthTexture else { return }
         // Game update for this frame
         let now = Date().timeIntervalSince1970
-        let dt: Float = lastTimestamp == 0 ? 0.016 : Float(min(max(now - lastTimestamp, 0), 0.05))
+        let rawDt: Float = lastTimestamp == 0 ? 0.016 : Float(min(max(now - lastTimestamp, 0), 0.05))
         lastTimestamp = now
+        var dt = rawDt
+        if game.hitstopTimer > 0 {
+            game.hitstopTimer -= rawDt
+            dt = rawDt * 0.15
+        }
         game.update(dt: dt, input: input)
 
         reusableDynamicVertices.removeAll(keepingCapacity: true)
@@ -213,17 +218,56 @@ final class Renderer: NSObject, MTKViewDelegate {
         }
 
         let aspect = Float(view.drawableSize.width) / max(1, Float(view.drawableSize.height))
-        let projection = Mat4.perspective(fovy: 1.0, aspect: aspect, near: 0.1, far: 500)
-        let eye = game.cameraEye()
+        var fovy: Float = 1.0
+        if game.jetMounted, let j = game.jet {
+            fovy += min(0.22, vecLength(j.vel) * 0.004)
+        }
+        let projection = Mat4.perspective(fovy: fovy, aspect: aspect, near: 0.1, far: 500)
+        var eye = game.cameraEye()
+        if game.shakeAmount > 0.003 {
+            let shT = game.elapsed
+            let sh = game.shakeAmount
+            eye.x += sin(shT * 71.3) * sh
+            eye.y += sin(shT * 83.7 + 1.3) * sh * 0.7
+            eye.z += cos(shT * 67.9) * sh
+        }
         let viewMatrix = Mat4.lookAt(eye: eye, center: game.cameraTarget(), up: SIMD3<Float>(0, 1, 0))
         let mvp = Mat4.multiply(projection, viewMatrix)
 
+        let sky = computeSky(mode: game.mode, cycle: game.survivalCycle)
+        let flashPos = game.playerPosition() + SIMD3<Float>(0, 1.5, 0)
+        let flashDir = game.forwardDir(game.playerYaw)
         reusableUniforms.replaceSubrange(0..<16, with: mvp)
         reusableUniforms.replaceSubrange(16..<32, with: Mat4.identity)
         reusableUniforms[32] = eye.x
         reusableUniforms[33] = eye.y
         reusableUniforms[34] = eye.z
-        reusableUniforms[35] = game.mode == .horror ? 0.055 : (game.mode == .survival ? game.survivalCycle.fogDensity : 0.006)
+        reusableUniforms[35] = sky.fogDensity
+        reusableUniforms[36] = sky.sunDir.x
+        reusableUniforms[37] = sky.sunDir.y
+        reusableUniforms[38] = sky.sunDir.z
+        reusableUniforms[39] = sky.sunIntensity
+        reusableUniforms[40] = sky.sunColor.x
+        reusableUniforms[41] = sky.sunColor.y
+        reusableUniforms[42] = sky.sunColor.z
+        reusableUniforms[43] = sky.ambientLevel
+        reusableUniforms[44] = sky.zenith.x
+        reusableUniforms[45] = sky.zenith.y
+        reusableUniforms[46] = sky.zenith.z
+        reusableUniforms[47] = 0
+        reusableUniforms[48] = sky.horizon.x
+        reusableUniforms[49] = sky.horizon.y
+        reusableUniforms[50] = sky.horizon.z
+        reusableUniforms[51] = game.elapsed
+        reusableUniforms[52] = flashPos.x
+        reusableUniforms[53] = flashPos.y
+        reusableUniforms[54] = flashPos.z
+        reusableUniforms[55] = sky.flashlight
+        reusableUniforms[56] = flashDir.x
+        reusableUniforms[57] = flashDir.y
+        reusableUniforms[58] = flashDir.z
+        reusableUniforms[59] = 0.72
+        view.clearColor = MTLClearColor(red: Double(sky.horizon.x), green: Double(sky.horizon.y), blue: Double(sky.horizon.z), alpha: 1.0)
         reusableUniforms.withUnsafeBytes { source in
             if let baseAddress = source.baseAddress {
                 uniformBuffer.contents().copyMemory(
