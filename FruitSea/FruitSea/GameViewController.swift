@@ -182,7 +182,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
             self.renderer?.game.isPaused = false
         }
         view.addSubview(hubView)
-        renderer?.game.isPaused = true
+        renderer.game.isPaused = true
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.resetJoystick()
         }
