@@ -161,7 +161,8 @@ FruitSea/
   FruitSea/
     AppDelegate.swift
     GameViewController.swift — MTKView + свайп-камера
-    HubView.swift        — меню-хаб выбора игр
+    HubView.swift        — карточки игр в главном меню
+    MenuViewController.swift — главное меню (отдельный экран), каждая игра — свой GameViewController
     Modes.swift          — режимы хаба (extension Game): полёты, гонки, стройка, хоррор, арена, выживание
     Engine.swift         — мини-движок: цикл дня/ночи, ГСЧ, разброс подбора по земле
     Renderer.swift       — Metal-рендер, математика, тестовая сцена из частей

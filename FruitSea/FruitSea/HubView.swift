@@ -5,6 +5,9 @@ import UIKit
 final class HubView: UIView {
     var onSelect: ((GameMode) -> Void)?
     var onCancel: (() -> Void)?
+    var showsContinueButton: Bool = true {
+        didSet { continueButton.isHidden = !showsContinueButton }
+    }
 
     private let card = UIView()
     private let scroll = UIScrollView()
@@ -105,6 +108,12 @@ final class HubView: UIView {
             button.addSubview(subtitle)
             subtitleLabels.append(subtitle)
         }
+    }
+
+    func updateCardText(mode: GameMode, subtitle: String) {
+        guard let idx = cards.firstIndex(where: { $0.mode == mode }),
+              subtitleLabels.indices.contains(idx) else { return }
+        subtitleLabels[idx].text = subtitle
     }
 
     override func layoutSubviews() {

@@ -2,6 +2,17 @@ import MetalKit
 import UIKit
 
 final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
+    private let initialMode: GameMode
+
+    init(mode: GameMode) {
+        initialMode = mode
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        initialMode = .adventure
+        super.init(coder: coder)
+    }
     private var renderer: Renderer?
     private var hudView: HUDView!
 
@@ -26,8 +37,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
 
     private var adminPanel: AdminPanelView?
     private var constructorPanel: AbilityConstructorView?
-    private var hubView: HubView!
-    private var hubButton: UIButton!
+    private var menuButton: UIButton!
     private var horrorOverlay: UIView!
     private var horrorGradient: CAGradientLayer!
 
@@ -125,6 +135,8 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         cycleButton = makeRoundButton(title: "🔄", size: 40)
         cycleButton.addTarget(self, action: #selector(cycleAbility), for: .touchUpInside)
         view.addSubview(cycleButton)
+        let clearGesture = UILongPressGestureRecognizer(target: self, action: #selector(clearBlocksLongPress(_:)))
+        cycleButton.addGestureRecognizer(clearGesture)
 
         jumpButton = makeRoundButton(title: "⬆", size: 58)
         jumpButton.addTarget(self, action: #selector(pressJump), for: .touchUpInside)
@@ -164,25 +176,19 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         constructButton.addTarget(self, action: #selector(toggleConstructor), for: .touchUpInside)
         view.addSubview(constructButton)
 
-        hubButton = makePillButton(title: "🏠 ХАБ")
-        hubButton.addTarget(self, action: #selector(toggleHub), for: .touchUpInside)
-        view.addSubview(hubButton)
+        menuButton = makePillButton(title: "☰ МЕНЮ")
+        menuButton.addTarget(self, action: #selector(backToMenu), for: .touchUpInside)
+        view.addSubview(menuButton)
 
         refreshAbilities()
-        hubView = HubView()
-        hubView.frame = view.bounds
-        hubView.autoresizingMask = UIView.AutoresizingMask([.flexibleWidth, .flexibleHeight])
-        hubView.onSelect = { [weak self] mode in
-            self?.enterMode(mode)
+        renderer.game.setMode(initialMode)
+        if initialMode == .build || initialMode == .survival {
+            abilityNameLabel.text = "\(renderer.game.buildBlockType + 1)/8 · \(renderer.game.buildBlockName())"
+        } else if initialMode == .flight {
+            abilityNameLabel.text = "Истребитель"
+        } else if initialMode == .race {
+            abilityNameLabel.text = "Гонка 🏁"
         }
-        hubView.onCancel = { [weak self] in
-            guard let self = self else { return }
-            self.resetJoystick()
-            self.hubView?.removeFromSuperview()
-            self.renderer?.game.isPaused = false
-        }
-        view.addSubview(hubView)
-        renderer.game.isPaused = true
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.resetJoystick()
         }
@@ -238,7 +244,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         abilityNameLabel.frame = CGRect(x: w - 220, y: h - 306, width: 150, height: 18)
 
         adminButton.frame = CGRect(x: w - 118, y: safeTop + 10, width: 104, height: 34)
-        hubButton.frame = CGRect(x: 14, y: safeTop + 10, width: 96, height: 34)
+        menuButton.frame = CGRect(x: 14, y: safeTop + 10, width: 104, height: 34)
         horrorGradient?.frame = view.bounds
         constructButton.frame = CGRect(x: w - 142, y: safeTop + 52, width: 128, height: 34)
 
@@ -377,7 +383,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
     @objc private func cycleAbility() {
         if let game = renderer?.game, game.mode == .build || game.mode == .survival {
             game.cycleBuildBlock()
-            abilityNameLabel.text = "\(game.buildBlockType + 1)/5 · \(game.buildBlockName())"
+            abilityNameLabel.text = "\(game.buildBlockType + 1)/8 · \(game.buildBlockName())"
             return
         }
         if abilityChoices.isEmpty { return }
@@ -487,36 +493,17 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         renderer?.game.toggleAimMode()
     }
 
-    // MARK: Hub
+    // MARK: Navigation
 
-    private func enterMode(_ mode: GameMode) {
-        guard let game = renderer?.game else { return }
+    @objc private func backToMenu() {
         resetJoystick()
-        game.setMode(mode)
-        game.isPaused = false
-        hubView?.removeFromSuperview()
-        refreshAbilities()
-        if mode == .build || mode == .survival {
-            abilityNameLabel.text = "\(game.buildBlockType + 1)/5 · \(game.buildBlockName())"
-        } else if mode == .flight {
-            abilityNameLabel.text = "Истребитель"
-        } else if mode == .race {
-            abilityNameLabel.text = "Гонка 🏁"
-        }
+        navigationController?.popToRootViewController(animated: true)
     }
 
-    @objc private func toggleHub() {
-        guard let game = renderer?.game else { return }
-        if hubView?.superview != nil {
-            hubView?.removeFromSuperview()
-            game.isPaused = false
-        } else {
-            resetJoystick()
-            game.isPaused = true
-            game.aimMode = false
-            game.aimPoint = nil
-            view.addSubview(hubView)
-        }
+    @objc private func clearBlocksLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, let game = renderer?.game,
+              game.mode == .build || game.mode == .survival else { return }
+        game.clearPlacedBlocks()
     }
 
     // MARK: Panels

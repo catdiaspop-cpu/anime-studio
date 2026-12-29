@@ -247,6 +247,19 @@ final class Game {
     var collectedSouls: Int = 0
     var arenaWave: Int = 0
     var arenaTimer: Float = 0
+    var sortieKills: Int = 0
+    var sortieTarget: Int = 5
+    var sortieNum: Int = 1
+    var flightScore: Int = 0
+    var prevFlightAlive: Int = 0
+    var raceCountdown: Float = 0
+    var horrorEscapes: Int = 0
+    var horrorPortalActive: Bool = false
+    var arenaKills: Int = 0
+    var prevArenaAlive: Int = 0
+    var arenaBestWave: Int = 0
+    var buildBestHeight: Int = 0
+    var survivalBestDays: Int = 0
     var raceTime: Float = 0
     var raceIndex: Int = 0
     var raceFinished: Bool = false
@@ -324,23 +337,29 @@ final class Game {
     func questDescription() -> String {
         switch mode {
         case .flight:
-            return jetMounted ? "✈️ Полёт: колец \(collectedRings)/\(rings.count) · 🔥 — огонь, ⚔️ — ракета, 💨 — выйти" : "✈️ Подойди к истребителю и нажми 🔥, чтобы сесть"
+            if jetMounted {
+                return "✈️ Вылет \(sortieNum): сбито \(sortieKills)/\(sortieTarget) · счёт \(flightScore) · 🔥 — огонь, ⚔️ — ракета, 💨 — выйти"
+            }
+            return "✈️ Подойди к истребителю и нажми 🔥 · вылет \(sortieNum), счёт \(flightScore)"
         case .build:
-            return "🧱 Блок: \(buildBlockName()) · блоков: \(placedBlocks.count) · 🔥 — поставить, ⚔️ — убрать, 🔄 — сменить"
+            return "🧱 Блок: \(buildBlockName()) · блоков: \(placedBlocks.count) · высота: \(buildBestHeight) · 🔥/⚔️ · 🔄 — сменить, долгий 🔄 — очистить всё"
         case .race:
             if raceFinished {
                 return "🏁 Финиш! Время \(raceTimeString())с · лучшее \(raceBestString())с · 💨 — выйти и снова в полёт за рекордом"
+            }
+            if raceCountdown > 0 {
+                return "🏁 На старт… \(Int(raceCountdown.rounded(.up)))"
             }
             if jetMounted {
                 return "🏁 Гонка: кольцо \(raceIndex + 1)/\(rings.count) · \(raceTimeString())с · рекорд \(raceBestString())с"
             }
             return "🏁 Сядь в истребитель (🔥) — залетай в кольца по порядку"
         case .survival:
-            return "🌲 Выживание: день \(survivalDays + 1) (\(survivalPhaseName())) · 🍖 \(Int(hunger))% · строй убежище: 🔥/⚔️"
+            return "🌲 Выживание: день \(survivalDays + 1) (\(survivalPhaseName())) · 🍖 \(Int(hunger))% · рекорд: \(survivalBestDays) дн."
         case .horror:
-            return "👻 Души: \(collectedSouls)/6 · призраки уже ищут тебя…"
+            return horrorPortalActive ? "👻 Души собраны! Портал открыт — беги к нему!" : "👻 Души: \(collectedSouls)/6 · призраки уже ищут тебя…"
         case .arena:
-            return "⚔️ Арена: волна \(max(1, arenaWave)) · врагов: \(enemies.filter { $0.deadTimer < 0 }.count)"
+            return "⚔️ Арена: волна \(max(1, arenaWave)) · врагов: \(enemies.filter { $0.deadTimer < 0 }.count) · убийств: \(arenaKills) · рекорд: волна \(arenaBestWave)"
         case .adventure:
             break
         }
@@ -671,6 +690,11 @@ final class Game {
                 playerX = 140
                 playerZ = -66
                 playerYaw = atan2(Float(10), Float(-4))
+                arenaWave = 0
+                arenaKills = 0
+                prevArenaAlive = 0
+                arenaTimer = 0.6
+                enemies = []
             } else {
                 playerX = 5
                 playerZ = 9
@@ -721,7 +745,7 @@ final class Game {
 
     func applyMelee() {
         let f = forwardDir(playerYaw)
-        let dmg = (12 + Float(stats.level) * 2) * damageMultiplier
+        let dmg = (12 + Float(stats.level) * 2) * damageMultiplier * (mode == .arena ? (1 + Float(arenaWave) * 0.06) : 1)
         for i in enemies.indices {
             if enemies[i].deadTimer >= 0 { continue }
             let dx = enemies[i].x - playerX
@@ -1403,7 +1427,7 @@ final class Game {
             let oldZ = playerZ
             playerX += (mx * speed + dashVelX) * dt
             playerZ += (mz * speed + dashVelZ) * dt
-            if mode == .build && isBlockedByBlock(playerX, playerZ) {
+            if (mode == .build || mode == .survival) && isBlockedByBlock(playerX, playerZ) {
                 playerX = oldX
                 playerZ = oldZ
             }
@@ -1487,6 +1511,8 @@ final class Game {
                 continue
             }
             var e = enemies[i]
+            let prevEX = e.x
+            let prevEZ = e.z
             e.hitFlash = max(0, e.hitFlash - dt)
             e.slowTimer = max(0, e.slowTimer - dt)
             e.attackCooldown = max(0, e.attackCooldown - dt)
@@ -1561,6 +1587,10 @@ final class Game {
             if d1Sq > 58 * 58 && d2Sq > 46 * 46 {
                 e.x = e.spawnX
                 e.z = e.spawnZ
+            }
+            if (mode == .build || mode == .survival) && isBlockedByBlock(e.x, e.z) {
+                e.x = prevEX
+                e.z = prevEZ
             }
             enemies[i] = e
         }
@@ -1809,6 +1839,7 @@ final class Game {
         buildFlightRings(into: &vertices)
         buildHorrorOrbs(into: &vertices)
         buildFoodPickups(into: &vertices)
+        buildHorrorPortal(into: &vertices)
         for e in enemies {
             buildEnemy(e, into: &vertices)
         }

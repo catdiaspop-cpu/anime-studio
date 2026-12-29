@@ -9,7 +9,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
         let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = GameViewController()
+        let menu = MenuViewController()
+        let nav = UINavigationController(rootViewController: menu)
+        nav.isNavigationBarHidden = true
+        window.rootViewController = nav
         window.makeKeyAndVisible()
         self.window = window
         return true

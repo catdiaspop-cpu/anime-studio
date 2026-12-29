@@ -34,6 +34,17 @@ extension Game {
         collectedSouls = 0
         arenaWave = 0
         arenaTimer = 0
+        arenaKills = 0
+        prevArenaAlive = 0
+        if arenaBestWave == 0 { arenaBestWave = UserDefaults.standard.integer(forKey: "fruitsea_arena_best_wave_v1") }
+        horrorEscapes = 0
+        horrorPortalActive = false
+        raceCountdown = 0
+        sortieKills = 0
+        sortieTarget = 5
+        sortieNum = 1
+        flightScore = 0
+        prevFlightAlive = 0
         rings = []
 
         switch mode {
@@ -47,6 +58,7 @@ extension Game {
             jet = FighterJet(x: 25, y: MeshBuilder.heightAt(x: 25, z: 8) + 1.0, z: 8, yaw: 0.6, pitch: 0, vel: SIMD3<Float>(0, 0, 0))
             rings = makeFlightRings()
             spawnInitialEnemies()
+            prevFlightAlive = enemies.filter { $0.deadTimer < 0 }.count
         case .build:
             playerX = 5; playerZ = 9; playerYaw = -2.63
             camYaw = playerYaw + Float.pi; camPitch = 0.42
@@ -55,7 +67,7 @@ extension Game {
         case .horror:
             playerX = 5; playerZ = 9; playerYaw = -2.63
             camYaw = playerYaw + Float.pi; camPitch = 0.42
-            spawnGhosts()
+            spawnGhosts(tier: 1.2 + Float(horrorEscapes) * 0.15, extra: min(6, horrorEscapes))
             makeHorrorOrbs()
         case .arena:
             playerX = 140; playerZ = -66
@@ -121,6 +133,7 @@ extension Game {
         j.vel = SIMD3<Float>(dir.x * 16, 0, dir.z * 16)
         jet = j
         if mode == .race && raceFinished { resetRaceRun() }
+        if mode == .race && raceIndex == 0 && raceTime == 0 && !raceFinished { raceCountdown = 3 }
         burst(at: SIMD3<Float>(j.x, j.y + 0.5, j.z), color: SIMD3<Float>(0.6, 0.85, 1.0), count: 14, speed: 4, life: 0.5, size: 0.16)
     }
 
@@ -261,7 +274,7 @@ extension Game {
     }
 
     func buildBlockName() -> String {
-        ["🌿 Трава", "🟫 Дерево", "🪨 Камень", "🧊 Стекло", "👑 Золото"][min(max(buildBlockType, 0), 4)]
+        ["🌿 Трава", "🟫 Дерево", "🪨 Камень", "🧊 Стекло", "👑 Золото", "🧱 Кирпич", "🏖️ Песок", "💡 Свечение"][min(max(buildBlockType, 0), 7)]
     }
 
     func buildBlockColor(_ t: Int) -> SIMD3<Float> {
@@ -270,16 +283,20 @@ extension Game {
         case 2: return SIMD3<Float>(0.52, 0.52, 0.55)
         case 3: return SIMD3<Float>(0.65, 0.85, 0.95)
         case 4: return SIMD3<Float>(0.98, 0.78, 0.25)
+        case 5: return SIMD3<Float>(0.72, 0.32, 0.26)
+        case 6: return SIMD3<Float>(0.90, 0.82, 0.58)
+        case 7: return SIMD3<Float>(0.55, 0.95, 0.75)
         default: return SIMD3<Float>(0.38, 0.62, 0.30)
         }
     }
 
     func cycleBuildBlock() {
-        buildBlockType = (buildBlockType + 1) % 5
+        buildBlockType = (buildBlockType + 1) % 8
     }
 
     func groundHeightAt(_ x: Float, _ z: Float) -> Float {
         let terr = MeshBuilder.heightAt(x: x, z: z)
+        if mode != .build && mode != .survival { return terr }
         let gx = Int(x.rounded(.down))
         let gz = Int(z.rounded(.down))
         guard let top = blockTopLevel[cellKey(gx, gz)] else { return terr }
@@ -318,8 +335,33 @@ extension Game {
         placedBlocks.append(PlacedBlock(gx: gx, gz: gz, level: level, type: buildBlockType))
         rebuildBlockIndex()
         saveBuildBlocks()
+        if buildBestHeight == 0 {
+            buildBestHeight = UserDefaults.standard.integer(forKey: "fruitsea_build_best_height_v1")
+        }
+        let newHeight = level + 1
+        if newHeight > buildBestHeight {
+            let oldBest = buildBestHeight
+            buildBestHeight = newHeight
+            UserDefaults.standard.set(buildBestHeight, forKey: "fruitsea_build_best_height_v1")
+            for threshold in [5, 10, 15] where oldBest < threshold && newHeight >= threshold {
+                stats.gems += 5
+                stats.money += 200 * threshold
+                flash(at: blockCenter(gx, gz, level), color: SIMD3<Float>(1, 0.85, 0.3), size: 1.1)
+                ringBurst(at: blockCenter(gx, gz, level), radius: 2.5, color: buildBlockColor(buildBlockType), count: 18)
+            }
+            saveAll()
+        }
         castCooldown = 0.18
         burst(at: blockCenter(gx, gz, level), color: buildBlockColor(buildBlockType), count: 8, speed: 3, life: 0.4, size: 0.13)
+    }
+
+    func clearPlacedBlocks() {
+        guard !placedBlocks.isEmpty else { return }
+        let at = playerPosition() + SIMD3<Float>(0, 1.5, 0)
+        placedBlocks = []
+        rebuildBlockIndex()
+        saveBuildBlocks()
+        burst(at: at, color: SIMD3<Float>(0.8, 0.8, 0.85), count: 20, speed: 5, life: 0.6, size: 0.16)
     }
 
     func removeBlock() {
@@ -359,12 +401,20 @@ extension Game {
 
     // MARK: Horror & arena
 
-    func spawnGhosts() {
+    func spawnGhosts(tier: Float = 1.2, extra: Int = 0) {
         enemies = []
         let spots: [(Float, Float)] = [(-14, 2), (12, -4), (-8, -14), (16, 10), (0, 18), (-22, -10)]
         let kinds = [1, 0, 3, 0, 1, 3]
-        for i in spots.indices {
-            spawnEnemy(atX: spots[i].0, z: spots[i].1, tier: 1.2, boss: false, kind: kinds[i],
+        let total = 6 + max(0, extra)
+        for i in 0..<total {
+            var sx = spots[i % spots.count].0
+            var sz = spots[i % spots.count].1
+            if i >= spots.count {
+                let p = scatterGroundPoints(count: 1, rng: &foodRNG, centerX: 0, centerZ: 0, radius: 26)[0]
+                sx = p.x
+                sz = p.z
+            }
+            spawnEnemy(atX: sx, z: sz, tier: tier, boss: false, kind: kinds[i % kinds.count],
                        torso: SIMD3<Float>(0.16, 0.16, 0.24), pants: SIMD3<Float>(0.07, 0.07, 0.11))
             if !enemies.isEmpty {
                 enemies[enemies.count - 1].speed *= 0.8
@@ -380,6 +430,10 @@ extension Game {
     func spawnArenaWave() {
         enemies = []
         arenaWave += 1
+        if arenaWave > arenaBestWave {
+            arenaBestWave = arenaWave
+            UserDefaults.standard.set(arenaBestWave, forKey: "fruitsea_arena_best_wave_v1")
+        }
         let cx: Float = 150
         let cz: Float = -70
         let palettes: [(SIMD3<Float>, SIMD3<Float>)] = [
@@ -410,6 +464,7 @@ extension Game {
         }
         if arenaWave > 1 {
             stats.gems += 5
+            hp = min(maxPlayerHp(), hp + maxPlayerHp() * 0.25)
             burst(at: playerPosition() + SIMD3<Float>(0, 1.5, 0), color: SIMD3<Float>(1, 0.85, 0.3), count: 18, speed: 5, life: 0.7, size: 0.18)
             saveAll()
         }
@@ -436,6 +491,27 @@ extension Game {
                         }
                     }
                 }
+                let aliveNow = enemies.filter { $0.deadTimer < 0 }.count
+                if aliveNow < prevFlightAlive {
+                    let diff = prevFlightAlive - aliveNow
+                    sortieKills += diff
+                    flightScore += diff * 100
+                    if sortieKills >= sortieTarget {
+                        sortieKills = 0
+                        sortieNum += 1
+                        sortieTarget = min(12, sortieTarget + 2)
+                        stats.money += 250 * sortieNum
+                        stats.gems += 3
+                        if flightScore > UserDefaults.standard.integer(forKey: "fruitsea_flight_best_score_v1") {
+                            UserDefaults.standard.set(flightScore, forKey: "fruitsea_flight_best_score_v1")
+                        }
+                        saveAll()
+                        flash(at: jp, color: SIMD3<Float>(1, 0.8, 0.3), size: 1.4)
+                        ringBurst(at: jp, radius: 4, color: SIMD3<Float>(1, 0.8, 0.3), count: 24)
+                        spawnInitialEnemies()
+                    }
+                }
+                prevFlightAlive = enemies.filter { $0.deadTimer < 0 }.count
             }
             if ringRespawnTimer > 0 {
                 ringRespawnTimer -= dt
@@ -468,25 +544,34 @@ extension Game {
                 stats.gems += 1
                 flash(at: orbPos, color: SIMD3<Float>(0.45, 0.95, 1.0), size: 0.9)
                 ringBurst(at: orbPos, radius: 2, color: SIMD3<Float>(0.45, 0.95, 1.0), count: 16)
-                if collectedSouls >= 6 {
-                    stats.money += 1000
-                    grantXPInternal(60)
+                if collectedSouls >= 6 && !horrorPortalActive {
+                    horrorPortalActive = true
+                    stats.gems += 3
                     saveAll()
-                    collectedSouls = 0
-                    makeHorrorOrbs()
+                    flash(at: horrorPortalPos(), color: SIMD3<Float>(0.45, 0.95, 1.0), size: 1.3)
+                    ringBurst(at: horrorPortalPos(), radius: 3, color: SIMD3<Float>(0.45, 0.95, 1.0), count: 24)
                     break
                 }
             }
             idx -= 1
         }
+        if horrorPortalActive && vecLength(pp - horrorPortalPos()) < 2.6 {
+            escapeHorror()
+        }
     }
 
     func updateArena(dt: Float) {
-        if !enemies.contains(where: { $0.deadTimer < 0 }) {
+        let aliveNow = enemies.filter { $0.deadTimer < 0 }.count
+        if aliveNow < prevArenaAlive {
+            arenaKills += prevArenaAlive - aliveNow
+        }
+        prevArenaAlive = aliveNow
+        if aliveNow == 0 {
             arenaTimer -= dt
             if arenaTimer <= 0 {
                 spawnArenaWave()
                 arenaTimer = 2
+                prevArenaAlive = enemies.filter { $0.deadTimer < 0 }.count
             }
         }
     }
@@ -497,6 +582,37 @@ extension Game {
 
     func raceBestString() -> String {
         raceBest > 0 ? String(format: "%.1f", raceBest) : "—"
+    }
+
+    func horrorPortalPos() -> SIMD3<Float> {
+        SIMD3<Float>(-2, MeshBuilder.heightAt(x: -2, z: 12) + 1.7, 12)
+    }
+
+    func escapeHorror() {
+        horrorPortalActive = false
+        horrorEscapes += 1
+        collectedSouls = 0
+        stats.money += 1500
+        stats.gems += 10
+        grantXPInternal(80)
+        saveAll()
+        let pp = playerPosition() + SIMD3<Float>(0, 1.5, 0)
+        flash(at: pp, color: SIMD3<Float>(0.45, 0.95, 1.0), size: 1.4)
+        ringBurst(at: pp, radius: 4, color: SIMD3<Float>(0.45, 0.95, 1.0), count: 30)
+        spawnGhosts(tier: 1.2 + Float(horrorEscapes) * 0.15, extra: min(6, horrorEscapes))
+        makeHorrorOrbs()
+    }
+
+    func buildHorrorPortal(into vertices: inout [Vertex]) {
+        guard horrorPortalActive else { return }
+        let center = horrorPortalPos()
+        let cyan = SIMD3<Float>(0.45, 0.95, 1.0)
+        for k in 0..<12 {
+            let a = elapsed * 1.5 + Float(k) / 12 * Float.pi * 2
+            let p = center + SIMD3<Float>(cos(a) * 2.2, sin(a) * 2.2, 0)
+            addPartBox(center: p, size: SIMD3<Float>(0.5, 0.5, 0.5), color: cyan, yaw: a, into: &vertices)
+        }
+        addPartBox(center: center, size: SIMD3<Float>(0.9, 0.9, 0.9), color: SIMD3<Float>(0.8, 1.0, 1.0), yaw: -elapsed * 2, into: &vertices)
     }
 
     // MARK: Mode visuals
@@ -530,6 +646,7 @@ extension Game {
     }
 
     func buildPlacedBlocks(into vertices: inout [Vertex]) {
+        guard mode == .build || mode == .survival else { return }
         for b in placedBlocks {
             addPartBox(center: blockCenter(b.gx, b.gz, b.level),
                        size: SIMD3<Float>(1, 1, 1), color: buildBlockColor(b.type), into: &vertices)
@@ -555,6 +672,7 @@ extension Game {
             let bob = orb + SIMD3<Float>(0, sin(elapsed * 2 + Float(i)) * 0.2, 0)
             addPartBox(center: bob, size: SIMD3<Float>(0.9, 0.9, 0.9), color: SIMD3<Float>(0.10, 0.35, 0.40), yaw: elapsed * 3 + Float(i), into: &vertices)
             addPartBox(center: bob, size: SIMD3<Float>(0.45, 0.45, 0.45), color: SIMD3<Float>(0.45, 0.95, 1.0), yaw: -elapsed * 4, into: &vertices)
+            addPartBox(center: bob + SIMD3<Float>(0, 3.2, 0), size: SIMD3<Float>(0.16, 6.4, 0.16), color: SIMD3<Float>(0.35, 0.85, 0.9), into: &vertices)
         }
     }
 
@@ -564,6 +682,7 @@ extension Game {
         raceTime = 0
         raceIndex = 0
         raceFinished = false
+        raceCountdown = 0
         if raceBest <= 0 {
             raceBest = UserDefaults.standard.float(forKey: "fruitsea_race_best_v1")
         }
@@ -573,6 +692,10 @@ extension Game {
 
     func updateRace(dt: Float) {
         guard !raceFinished, jetMounted, let j = jet else { return }
+        if raceCountdown > 0 {
+            raceCountdown -= dt
+            return
+        }
         raceTime += dt
         guard rings.indices.contains(raceIndex) else { return }
         let jp = SIMD3<Float>(j.x, j.y, j.z)
@@ -612,6 +735,7 @@ extension Game {
 
     func resetSurvivalRun() {
         survivalCycle.reset()
+        if survivalBestDays == 0 { survivalBestDays = UserDefaults.standard.integer(forKey: "fruitsea_survival_best_days_v1") }
         survivalTime = 0
         hunger = 100
         survivalDays = 0
@@ -625,11 +749,15 @@ extension Game {
         let newDay = survivalCycle.update(dt)
         let nightNow = survivalCycle.isNight
         if nightNow && !lastSurvivalNight {
-            spawnGhosts()
+            spawnGhosts(tier: 1.2 + Float(survivalDays) * 0.1, extra: min(6, survivalDays * 2))
             burst(at: playerPosition() + SIMD3<Float>(0, 2, 0), color: SIMD3<Float>(0.5, 0.4, 0.9), count: 16, speed: 4, life: 0.6, size: 0.18)
         }
         if newDay {
             survivalDays += 1
+            if survivalDays > survivalBestDays {
+                survivalBestDays = survivalDays
+                UserDefaults.standard.set(survivalBestDays, forKey: "fruitsea_survival_best_days_v1")
+            }
             stats.gems += 10
             stats.money += 300
             spawnInitialEnemies()
