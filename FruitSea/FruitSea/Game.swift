@@ -328,13 +328,11 @@ final class Game {
         case .build:
             return "🧱 Блок: \(buildBlockName()) · блоков: \(placedBlocks.count) · 🔥 — поставить, ⚔️ — убрать, 🔄 — сменить"
         case .race:
-            let raceTimeStr = String(format: "%.1f", raceTime)
-            let raceBestStr = raceBest > 0 ? String(format: "%.1f", raceBest) : "—"
             if raceFinished {
-                return "🏁 Финиш! Время \(raceTimeStr)с · лучшее \(raceBestStr)с · 💨 — выйти и снова в полёт за рекордом"
+                return "🏁 Финиш! Время \(raceTimeString())с · лучшее \(raceBestString())с · 💨 — выйти и снова в полёт за рекордом"
             }
             if jetMounted {
-                return "🏁 Гонка: кольцо \(raceIndex + 1)/\(rings.count) · \(raceTimeStr)с · рекорд \(raceBestStr)с"
+                return "🏁 Гонка: кольцо \(raceIndex + 1)/\(rings.count) · \(raceTimeString())с · рекорд \(raceBestString())с"
             }
             return "🏁 Сядь в истребитель (🔥) — залетай в кольца по порядку"
         case .survival:
@@ -342,8 +340,7 @@ final class Game {
         case .horror:
             return "👻 Души: \(collectedSouls)/6 · призраки уже ищут тебя…"
         case .arena:
-            let alive = enemies.filter { $0.deadTimer < 0 }.count
-            return "⚔️ Арена: волна \(max(1, arenaWave)) · врагов: \(alive)"
+            return "⚔️ Арена: волна \(max(1, arenaWave)) · врагов: \(enemies.filter { $0.deadTimer < 0 }.count)"
         case .adventure:
             break
         }

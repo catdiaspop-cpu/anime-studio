@@ -15,25 +15,23 @@ jobs:
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort | tail -1)"
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          curl -L "https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip" -o /tmp/xcodegen.zip
+          unzip -o /tmp/xcodegen.zip -d /tmp/xcodegen-bin
+          XCG_DIR=$(find /tmp/xcodegen-bin -name xcodegen -type f | head -1 | xargs dirname)
+          echo "$XCG_DIR" >> "$GITHUB_PATH"
+          "$XCG_DIR/xcodegen" --version
 
       - name: Generate Xcode project
         working-directory: FruitSea
         run: xcodegen generate
 
       - name: Build unsigned app
-        run: >-
-          xcodebuild
-          -project FruitSea/FruitSea.xcodeproj
-          -scheme FruitSea
-          -configuration Release
-          -sdk iphoneos
-          -destination 'generic/platform=iOS'
-          -derivedDataPath FruitSea/build
-          CODE_SIGNING_ALLOWED=NO
-          CODE_SIGNING_REQUIRED=NO
-          COMPILER_INDEX_STORE_ENABLE=NO
-          build
+        run: |
+          xcodebuild -project FruitSea/FruitSea.xcodeproj -scheme FruitSea -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath FruitSea/build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO COMPILER_INDEX_STORE_ENABLE=NO build > /tmp/build.log 2>&1 && STATUS=0 || STATUS=$?
+          grep -E "error:" /tmp/build.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done || true
+          tail -40 /tmp/build.log
+          exit $STATUS
 
       - name: Package IPA
         run: |

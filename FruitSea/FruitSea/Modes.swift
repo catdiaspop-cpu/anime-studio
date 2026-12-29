@@ -445,36 +445,9 @@ extension Game {
                 }
             }
         case .horror:
-            let pp = playerPosition() + SIMD3<Float>(0, 1, 0)
-            var idx = horrorOrbs.count - 1
-            while idx >= 0 {
-                if vecLength(pp - horrorOrbs[idx]) < 2.2 {
-                    let orbPos = horrorOrbs[idx]
-                    horrorOrbs.remove(at: idx)
-                    collectedSouls += 1
-                    stats.gems += 1
-                    flash(at: orbPos, color: SIMD3<Float>(0.45, 0.95, 1.0), size: 0.9)
-                    ringBurst(at: orbPos, radius: 2, color: SIMD3<Float>(0.45, 0.95, 1.0), count: 16)
-                    if collectedSouls >= 6 {
-                        stats.money += 1000
-                        grantXPInternal(60)
-                        saveAll()
-                        collectedSouls = 0
-                        makeHorrorOrbs()
-                        break
-                    }
-                }
-                idx -= 1
-            }
+            updateHorror()
         case .arena:
-            let anyAlive = enemies.contains { $0.deadTimer < 0 }
-            if !anyAlive {
-                arenaTimer -= dt
-                if arenaTimer <= 0 {
-                    spawnArenaWave()
-                    arenaTimer = 2
-                }
-            }
+            updateArena(dt: dt)
         case .race:
             updateRace(dt: dt)
         case .survival:
@@ -482,6 +455,48 @@ extension Game {
         default:
             break
         }
+    }
+
+    func updateHorror() {
+        let pp = playerPosition() + SIMD3<Float>(0, 1, 0)
+        var idx = horrorOrbs.count - 1
+        while idx >= 0 {
+            if vecLength(pp - horrorOrbs[idx]) < 2.2 {
+                let orbPos = horrorOrbs[idx]
+                horrorOrbs.remove(at: idx)
+                collectedSouls += 1
+                stats.gems += 1
+                flash(at: orbPos, color: SIMD3<Float>(0.45, 0.95, 1.0), size: 0.9)
+                ringBurst(at: orbPos, radius: 2, color: SIMD3<Float>(0.45, 0.95, 1.0), count: 16)
+                if collectedSouls >= 6 {
+                    stats.money += 1000
+                    grantXPInternal(60)
+                    saveAll()
+                    collectedSouls = 0
+                    makeHorrorOrbs()
+                    break
+                }
+            }
+            idx -= 1
+        }
+    }
+
+    func updateArena(dt: Float) {
+        if !enemies.contains(where: { $0.deadTimer < 0 }) {
+            arenaTimer -= dt
+            if arenaTimer <= 0 {
+                spawnArenaWave()
+                arenaTimer = 2
+            }
+        }
+    }
+
+    func raceTimeString() -> String {
+        String(format: "%.1f", raceTime)
+    }
+
+    func raceBestString() -> String {
+        raceBest > 0 ? String(format: "%.1f", raceBest) : "—"
     }
 
     // MARK: Mode visuals
