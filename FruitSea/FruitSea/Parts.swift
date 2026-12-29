@@ -78,13 +78,14 @@ func addBlobShadow(center: SIMD3<Float>, radius: Float, alpha: Float, into verti
 func addCubeEdges(center: SIMD3<Float>, half: Float, thickness: Float, color: SIMD3<Float>, into vertices: inout [Vertex]) {
     let h = half
     let t = thickness
-    for sx in [-1.0, 1.0] {
-        for sz in [-1.0, 1.0] {
+    let signs: [Float] = [-1.0, 1.0]
+    for sx in signs {
+        for sz in signs {
             addPartBox(center: center + SIMD3<Float>(sx * h, 0, sz * h),
                        size: SIMD3<Float>(t, h * 2, t), color: color, into: &vertices)
         }
     }
-    for sy in [-1.0, 1.0] {
+    for sy in signs {
         addPartBox(center: center + SIMD3<Float>(0, sy * h, -h),
                    size: SIMD3<Float>(h * 2, t, t), color: color, into: &vertices)
         addPartBox(center: center + SIMD3<Float>(0, sy * h, h),
