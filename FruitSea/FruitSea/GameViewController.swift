@@ -92,7 +92,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
             UIColor.black.withAlphaComponent(0.55).cgColor,
             UIColor.black.withAlphaComponent(0.92).cgColor
         ]
-        horrorGradient.locations = [0.0, 0.45, 0.75, 1.0]
+        horrorGradient.locations = [NSNumber(value: 0.0), NSNumber(value: 0.45), NSNumber(value: 0.75), NSNumber(value: 1.0)]
         horrorGradient.frame = view.bounds
         horrorOverlay.layer.addSublayer(horrorGradient)
         view.insertSubview(horrorOverlay, belowSubview: hudView)
@@ -199,13 +199,16 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
                 quest: game.questDescription(),
                 hurt: min(1, game.hurtFlash * 3)
             )
-            self.horrorOverlay?.isHidden = game.mode != .horror
+            let dread = game.mode == .horror || (game.mode == .survival && game.survivalCycle.isNight)
+            self.horrorOverlay?.isHidden = !dread
             if game.mode == .horror {
                 self.horrorOverlay?.alpha = CGFloat(0.88 + 0.08 * sin(game.elapsed * 13) * sin(game.elapsed * 7.3))
+            } else if dread {
+                self.horrorOverlay?.alpha = 0.75
             }
-            if game.mode == .flight {
+            if game.mode == .flight || game.mode == .race {
                 self.abilityButton.setTitle(game.jetMounted ? "🔫" : "✈️", for: .normal)
-            } else if game.mode == .build {
+            } else if game.mode == .build || game.mode == .survival {
                 self.abilityButton.setTitle("🧱", for: .normal)
             }
             self.aimButton.backgroundColor = game.aimMode ? UIColor(red: 0.2, green: 0.7, blue: 0.9, alpha: 0.55) : UIColor(white: 1, alpha: 0.16)
@@ -364,7 +367,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     @objc private func pressDash() {
-        if let game = renderer?.game, game.mode == .flight && game.jetMounted {
+        if let game = renderer?.game, (game.mode == .flight || game.mode == .race) && game.jetMounted {
             game.dismountJet()
         } else {
             renderer?.game.tryDash()
@@ -372,7 +375,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     @objc private func cycleAbility() {
-        if let game = renderer?.game, game.mode == .build {
+        if let game = renderer?.game, game.mode == .build || game.mode == .survival {
             game.cycleBuildBlock()
             abilityNameLabel.text = "\(game.buildBlockType + 1)/5 · \(game.buildBlockName())"
             return
@@ -384,7 +387,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     @objc private func pressAbility() {
-        if let game = renderer?.game, game.mode == .flight || game.mode == .build {
+        if let game = renderer?.game, game.mode == .flight || game.mode == .race || game.mode == .build || game.mode == .survival {
             game.primaryAction()
             return
         }
@@ -493,10 +496,12 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
         game.isPaused = false
         hubView?.removeFromSuperview()
         refreshAbilities()
-        if mode == .build {
+        if mode == .build || mode == .survival {
             abilityNameLabel.text = "\(game.buildBlockType + 1)/5 · \(game.buildBlockName())"
         } else if mode == .flight {
             abilityNameLabel.text = "Истребитель"
+        } else if mode == .race {
+            abilityNameLabel.text = "Гонка 🏁"
         }
     }
 
@@ -540,7 +545,7 @@ final class GameViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     @objc private func editCurrentAbility(_ gesture: UILongPressGestureRecognizer) {
-        if let game = renderer?.game, game.mode == .flight || game.mode == .build { return }
+        if let game = renderer?.game, game.mode == .flight || game.mode == .race || game.mode == .build || game.mode == .survival { return }
         guard gesture.state == .began, constructorPanel == nil else { return }
         presentConstructor(editIndex: currentCustomIndex())
     }
